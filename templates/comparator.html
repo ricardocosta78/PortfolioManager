@@ -3,18 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Comparador de Ações</title>
+    <title>Comparador de Ações — PortfolioManager</title>
+    {% include '_head_meta.html' %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
-      .container { width: 92%; max-width: 1200px; margin: 30px auto; }
-      h1 { text-align: center; color: #2c3e50; margin-bottom: 28px; }
+      .container { width: 92%; max-width: 1200px; margin: 24px auto 40px; }
+      h1 { text-align: center; color: #2c3e50; margin-bottom: 24px; }
 
-      /* Barra de pesquisa */
       .search-card {
         background: #fff; border-radius: 12px;
-        padding: 24px 28px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
-        margin-bottom: 28px;
+        padding: 22px 26px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
+        margin-bottom: 24px;
       }
       .search-card h2 {
         margin: 0 0 16px; font-size: 14px; color: #2c3e50;
@@ -31,20 +31,19 @@
       }
       .chip .remove {
         cursor: pointer; color: #3498db; font-size: 16px;
-        line-height: 1; background: none; border: none; padding: 0;
+        line-height: 1; background: none; border: none; padding: 0; width: auto;
       }
-      .chip .remove:hover { color: #e74c3c; background: none; }
+      .chip .remove:hover { color: #e74c3c; }
       .add-input {
         padding: 9px 14px; border: 1.5px solid #ddd; border-radius: 8px;
-        font-size: 14px; width: 130px; background: #fafafa;
+        font-size: 14px; width: 140px; background: #fafafa;
         text-transform: uppercase;
       }
       .add-input:focus { outline: none; border-color: #3498db; background: #fff; }
       .btn-compare {
-        padding: 10px 28px; background: #3498db; color: #fff;
+        padding: 10px 22px; background: #3498db; color: #fff;
         border: none; border-radius: 8px; font-size: 14px;
-        font-weight: 600; cursor: pointer; width: auto;
-        transition: background .2s;
+        font-weight: 600; cursor: pointer; width: auto; transition: background .2s;
       }
       .btn-compare:hover { background: #2980b9; }
       .btn-clear-all {
@@ -54,7 +53,6 @@
       }
       .btn-clear-all:hover { background: #c0392b; }
 
-      /* Loading */
       #loading { display: none; text-align: center; padding: 40px; color: #7f8c8d; font-size: 15px; }
       .spinner {
         display: inline-block; width: 28px; height: 28px;
@@ -64,10 +62,9 @@
       }
       @keyframes spin { to { transform: rotate(360deg); } }
 
-      /* Tabela de comparação */
       #compareResult { display: none; }
 
-      .compare-table-wrap { overflow-x: auto; margin-bottom: 28px; }
+      .compare-table-wrap { overflow-x: auto; margin-bottom: 24px; background: #fff; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
       .compare-table {
         width: 100%; border-collapse: collapse;
         font-size: 14px; min-width: 520px;
@@ -92,7 +89,6 @@
       .compare-table tr:hover td { background: #f0f7ff; }
       .compare-table tr:hover td.row-label { background: #e8f4fd; }
 
-      /* Secções */
       .section-row td {
         background: #ecf0f1 !important; font-weight: 700 !important;
         color: #2c3e50 !important; font-size: 12px !important;
@@ -100,12 +96,10 @@
         padding: 8px 16px !important;
       }
 
-      /* Cores de valor */
       .pos { color: #27ae60 !important; font-weight: 700; }
       .neg { color: #e74c3c !important; font-weight: 700; }
       .best { background: #eafaf1 !important; font-weight: 700; color: #1e8449 !important; }
 
-      /* Gráfico */
       .chart-card {
         background: #fff; border-radius: 12px;
         padding: 22px 24px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
@@ -127,48 +121,31 @@
     </style>
   </head>
   <body>
-    <nav class="main-nav">
-      <ul>
-        <li><a href="{{ url_for('index') }}">Home</a></li>
-        <li><a href="{{ url_for('portfolio') }}">Portfolio</a></li>
-        <li><a href="{{ url_for('stock_analysis') }}">Stock Analysis</a></li>
-        <li><a href="{{ url_for('dcf') }}">Valor Intrínseco</a></li>
-        <li><a href="{{ url_for('transactions') }}">Histórico</a></li>
-        <li><a href="{{ url_for('alerts') }}">Alertas</a></li>
-        <li><a href="{{ url_for('comparator') }}">Comparador</a></li>
-        <li><a href="{{ url_for('chart_page') }}">Gráfico</a></li>
-        <li><a href="{{ url_for('watchlist') }}">Watchlist</a></li>
-      </ul>
-    </nav>
+    {% include '_nav.html' %}
 
     <div class="container">
       <h1>Comparador de Ações</h1>
 
-      <!-- Barra de pesquisa -->
       <div class="search-card">
         <h2>Adicionar Tickers (máx. 4)</h2>
         <div class="ticker-row">
           <div class="ticker-chips" id="chipContainer"></div>
-          <input class="add-input" id="tickerInput" placeholder="ex: AAPL" maxlength="10" />
+          <input class="add-input" id="tickerInput" placeholder="ex: AAPL" maxlength="15" />
           <button class="btn-compare" onclick="addTicker()">+ Adicionar</button>
           <button class="btn-compare" style="background:#27ae60" onclick="compare()">Comparar</button>
           <button class="btn-clear-all" onclick="clearAll()">Limpar</button>
         </div>
       </div>
 
-      <!-- Loading -->
       <div id="loading"><span class="spinner"></span>A obter dados...</div>
 
-      <!-- Resultado -->
       <div id="compareResult">
-        <!-- Tabela -->
         <div class="compare-table-wrap">
           <table class="compare-table" id="compareTable"></table>
         </div>
 
-        <!-- Performance normalizada -->
         <div class="chart-card" id="perfCard" style="display:none">
-          <h2>Performance Comparada (1 Ano, base 100)</h2>
+          <h2>Performance Comparada (1 Ano, variação %)</h2>
           <div style="position:relative;height:280px">
             <canvas id="chartPerf"></canvas>
           </div>
@@ -177,7 +154,6 @@
           </div>
         </div>
 
-        <!-- Gráficos -->
         <div class="chart-card">
           <h2>Comparação Visual</h2>
           <div class="chart-grid">
@@ -193,12 +169,11 @@
     <script>
       let tickers = [];
       let charts = {};
-
       const COLORS = ['#3498db','#e74c3c','#27ae60','#f39c12'];
 
-      function addTicker() {
+      function addTicker(rawSym) {
         const input = document.getElementById('tickerInput');
-        const sym = input.value.trim().toUpperCase();
+        const sym = (rawSym || input.value).trim().toUpperCase();
         if (!sym) return;
         if (tickers.includes(sym)) { input.value = ''; return; }
         if (tickers.length >= 4) { alert('Máximo de 4 tickers.'); return; }
@@ -220,14 +195,23 @@
 
       function renderChips() {
         const c = document.getElementById('chipContainer');
-        c.innerHTML = tickers.map(t => `
-          <div class="chip">${t}
-            <button class="remove" onclick="removeTicker('${t}')">×</button>
-          </div>`).join('');
+        c.innerHTML = '';
+        tickers.forEach(t => {
+          const chip = document.createElement('div');
+          chip.className = 'chip';
+          chip.appendChild(document.createTextNode(t + ' '));
+          const btn = document.createElement('button');
+          btn.className = 'remove';
+          btn.type = 'button';
+          btn.textContent = '×';
+          btn.addEventListener('click', () => removeTicker(t));
+          chip.appendChild(btn);
+          c.appendChild(chip);
+        });
       }
 
       function fmt(v, type) {
-        if (v === null || v === undefined) return '<span style="color:#bbb">—</span>';
+        if (v === null || v === undefined || isNaN(parseFloat(v))) return '<span style="color:#bbb">—</span>';
         switch(type) {
           case 'price': return '$' + parseFloat(v).toLocaleString('pt-PT', {minimumFractionDigits: 2, maximumFractionDigits: 2});
           case 'pct':   return (parseFloat(v)*100).toFixed(2) + '%';
@@ -254,7 +238,7 @@
         document.getElementById('loading').style.display = 'block';
         document.getElementById('compareResult').style.display = 'none';
 
-        fetch('/api/compare', {
+        apiFetch('/api/compare', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({symbols: tickers})
@@ -262,6 +246,7 @@
         .then(r => r.json())
         .then(data => {
           document.getElementById('loading').style.display = 'none';
+          if (data.error) { alert(data.error); return; }
           renderTable(data);
           renderCharts(data);
           document.getElementById('compareResult').style.display = 'block';
@@ -273,20 +258,18 @@
       }
 
       function renderTable(data) {
-        const ok = data.filter(d => !d.error);
+        const ok = (Array.isArray(data) ? data : []).filter(d => !d.error);
         if (!ok.length) return;
 
-        // Cabeçalho
         let head = '<thead><tr><th class="row-label">Métrica</th>';
         ok.forEach((d,i) => {
-          head += `<th style="border-top:4px solid ${COLORS[i]}">${d.symbol}<br><small style="font-weight:400;font-size:11px">${(d.name||'').substring(0,22)}</small></th>`;
+          head += `<th style="border-top:4px solid ${COLORS[i]}">${escapeHtml(d.symbol)}<br><small style="font-weight:400;font-size:11px">${escapeHtml((d.name||'').substring(0,22))}</small></th>`;
         });
         head += '</tr></thead>';
 
-        // Linhas helper
         function row(label, key, type, higherBetter = true) {
           let vals = ok.map(d => d[key]);
-          let numVals = vals.map(v => v !== null && v !== undefined ? parseFloat(v) : null);
+          let numVals = vals.map(v => v !== null && v !== undefined && !isNaN(parseFloat(v)) ? parseFloat(v) : null);
           let bestIdx = -1;
           if (ok.length > 1) {
             let validNums = numVals.filter(v => v !== null);
@@ -302,12 +285,12 @@
             else if (type === 'pct' || type === 'chg') cls = colorPct(v);
             return `<td class="${cls}">${fmt(v, type)}</td>`;
           }).join('');
-          return `<tr><td class="row-label">${label}</td>${cells}</tr>`;
+          return `<tr><td class="row-label">${escapeHtml(label)}</td>${cells}</tr>`;
         }
 
         function section(label) {
           let cols = ok.map(() => '<td></td>').join('');
-          return `<tr class="section-row"><td class="row-label">${label}</td>${cols}</tr>`;
+          return `<tr class="section-row"><td class="row-label">${escapeHtml(label)}</td>${cols}</tr>`;
         }
 
         let body = '<tbody>';
@@ -347,7 +330,7 @@
         document.getElementById('compareTable').innerHTML = head + body;
       }
 
-      function makeBarChart(canvasId, label, data, labels, colors, fmt) {
+      function makeBarChart(canvasId, label, data, labels, colors, fmtFn) {
         if (charts[canvasId]) charts[canvasId].destroy();
         const ctx = document.getElementById(canvasId).getContext('2d');
         charts[canvasId] = new Chart(ctx, {
@@ -370,7 +353,7 @@
               title: { display: true, text: label, font: {size: 13}, color: '#2c3e50' }
             },
             scales: {
-              y: { ticks: { callback: v => fmt(v) }, grid: { color: '#f0f0f0' } },
+              y: { ticks: { callback: v => fmtFn(v) }, grid: { color: '#f0f0f0' } },
               x: { grid: { display: false } }
             }
           }
@@ -378,19 +361,18 @@
       }
 
       function renderCharts(data) {
-        const ok = data.filter(d => !d.error);
+        const ok = (Array.isArray(data) ? data : []).filter(d => !d.error);
         const labels = ok.map(d => d.symbol);
         const colors = ok.map((_, i) => COLORS[i]);
 
-        makeBarChart('chartPE',      'P/E Ratio',               ok.map(d => d.pe),                                        labels, colors, v => v?.toFixed(1) + 'x');
-        makeBarChart('chartMargins', 'Margem Líquida (%)',       ok.map(d => d.profit_margin ? d.profit_margin*100 : null), labels, colors, v => v?.toFixed(1) + '%');
-        makeBarChart('chartGrowth',  'Crescimento Receita (%)',  ok.map(d => d.revenue_growth ? d.revenue_growth*100 : null),labels, colors, v => v?.toFixed(1) + '%');
-        makeBarChart('chartReturns', 'ROE (%)',                  ok.map(d => d.roe ? d.roe*100 : null),                    labels, colors, v => v?.toFixed(1) + '%');
+        makeBarChart('chartPE',      'P/E Ratio',               ok.map(d => d.pe),                                           labels, colors, v => v?.toFixed(1) + 'x');
+        makeBarChart('chartMargins', 'Margem Líquida (%)',       ok.map(d => d.profit_margin != null ? d.profit_margin*100 : null), labels, colors, v => v?.toFixed(1) + '%');
+        makeBarChart('chartGrowth',  'Crescimento Receita (%)',  ok.map(d => d.revenue_growth != null ? d.revenue_growth*100 : null), labels, colors, v => v?.toFixed(1) + '%');
+        makeBarChart('chartReturns', 'ROE (%)',                  ok.map(d => d.roe != null ? d.roe*100 : null),               labels, colors, v => v?.toFixed(1) + '%');
 
         loadPerfChart(ok);
       }
 
-      /* ── Normalized performance chart ── */
       async function loadPerfChart(stocks) {
         document.getElementById('perfCard').style.display    = 'block';
         document.getElementById('perfLoading').style.display = 'block';
@@ -399,7 +381,7 @@
         try {
           const results = await Promise.all(
             stocks.map(s =>
-              fetch(`/api/history?symbol=${s.symbol}&period=1y`)
+              apiFetch(`/api/history?symbol=${encodeURIComponent(s.symbol)}&period=1y`)
                 .then(r => r.json())
                 .then(d => ({symbol: s.symbol, data: d}))
                 .catch(() => null)
@@ -412,9 +394,7 @@
             return;
           }
 
-          // Use shortest common date range
           const minLen = Math.min(...valid.map(v => v.data.close.length));
-
           const datasets = valid.map((r, i) => {
             const closes = r.data.close.slice(-minLen);
             const base   = closes[0];
@@ -431,7 +411,6 @@
           });
 
           const labels = valid[0].data.dates.slice(-minLen);
-
           if (charts['chartPerf']) charts['chartPerf'].destroy();
           document.getElementById('perfLoading').style.display = 'none';
           document.getElementById('chartPerf').style.display   = 'block';
@@ -447,11 +426,8 @@
                 tooltip: {callbacks: {label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y >= 0 ? '+' : ''}${ctx.parsed.y.toFixed(2)}%`}}
               },
               scales: {
-                y: {
-                  ticks: {callback: v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%', font: {size: 11}},
-                  grid: {color: '#f0f0f0'}
-                },
-                x: {ticks: {maxTicksLimit: 10, font: {size: 10}}, grid: {color: '#f5f5f5'}}
+                y: { ticks: {callback: v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%', font: {size: 11}}, grid: {color: '#f0f0f0'} },
+                x: { ticks: {maxTicksLimit: 10, font: {size: 10}}, grid: {color: '#f5f5f5'} }
               }
             }
           });
@@ -460,11 +436,16 @@
         }
       }
 
-      // Enter no input
       document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('tickerInput').addEventListener('keydown', e => {
           if (e.key === 'Enter') addTicker();
         });
+        const params = new URLSearchParams(window.location.search);
+        const symParam = params.get('symbols') || params.get('symbol');
+        if (symParam) {
+          symParam.split(',').forEach(s => addTicker(s));
+          if (tickers.length >= 2) compare();
+        }
       });
     </script>
   </body>

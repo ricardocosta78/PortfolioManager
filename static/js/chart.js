@@ -5,6 +5,7 @@ const PALETTE = [
 ];
 
 let portfolioChart = null;
+let _lastHeatData = [];
 
 // ── Performance colour scale ──────────────────────────────────────────────────
 function getColorByPerformance(pct) {
@@ -25,7 +26,7 @@ function squarify(items, x, y, w, h) {
     if (!total) return [];
 
     const result = [];
-    const nodes  = items
+    const nodes = items
         .map(it => ({...it, a: (it.a / total) * w * h}))
         .sort((a, b) => b.a - a.a);
 
@@ -60,18 +61,18 @@ function squarify(items, x, y, w, h) {
         }
     }
 
-    function layout(nodes, rx, ry, rw, rh) {
-        if (!nodes.length || rw <= 1 || rh <= 1) return;
+    function layout(list, rx, ry, rw, rh) {
+        if (!list.length || rw <= 1 || rh <= 1) return;
         const side = Math.min(rw, rh);
-        let row = [nodes[0]], i = 1;
-        while (i < nodes.length) {
-            const candidate = [...row, nodes[i]];
+        let row = [list[0]], i = 1;
+        while (i < list.length) {
+            const candidate = [...row, list[i]];
             if (row.length > 1 && worst(candidate, side) > worst(row, side)) break;
             row = candidate;
             i++;
         }
         const rem = layoutStrip(row, rx, ry, rw, rh);
-        layout(nodes.slice(i), rem.x, rem.y, rem.w, rem.h);
+        layout(list.slice(i), rem.x, rem.y, rem.w, rem.h);
     }
 
     layout(nodes, x, y, w, h);
@@ -80,12 +81,16 @@ function squarify(items, x, y, w, h) {
 
 // ── Heatmap (squarified treemap) ──────────────────────────────────────────────
 function updateHeatmap(data) {
+    _lastHeatData = data || [];
     const container = document.getElementById('heatmapContainer');
     if (!container) return;
     container.innerHTML = '';
-    if (!data.length) return;
+    if (!data || !data.length) {
+        container.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#bdc3c7;font-size:14px">Sem posições para mostrar.</div>';
+        return;
+    }
 
-    const W = container.offsetWidth  || container.parentElement.offsetWidth || 400;
+    const W = container.offsetWidth || (container.parentElement && container.parentElement.offsetWidth) || 400;
     const H = container.offsetHeight || 270;
 
     const boxes = squarify(
@@ -100,6 +105,7 @@ function updateHeatmap(data) {
         const fontSize = Math.min(14, Math.max(9, Math.min(b.w / 6, b.h / 3)));
         const showPerf = b.h > 38 && b.w > 46;
         const showPct  = b.h > 54 && b.w > 46;
+        const safeSym  = typeof escapeHtml === 'function' ? escapeHtml(b.symbol) : b.symbol;
 
         const div = document.createElement('div');
         div.style.cssText = `
@@ -110,17 +116,21 @@ function updateHeatmap(data) {
             border-radius: 4px; color: #fff;
             display: flex; flex-direction: column;
             justify-content: center; align-items: center;
-            overflow: hidden; cursor: default; user-select: none;
+            overflow: hidden; cursor: pointer; user-select: none;
             font-size: ${fontSize}px;
             transition: filter .15s;
         `;
+        div.title = `${b.symbol} | G/P: ${perf} | Peso: ${b.percentage.toFixed(1)}%`;
         div.innerHTML = `
-            <div style="font-weight:700;line-height:1.2;text-align:center">${b.symbol}</div>
+            <div style="font-weight:700;line-height:1.2;text-align:center">${safeSym}</div>
             ${showPerf ? `<div style="opacity:.9;font-size:${Math.max(fontSize - 1, 9)}px">${perf}</div>` : ''}
-            ${showPct  ? `<div style="opacity:.7;font-size:${Math.max(fontSize - 2, 8)}px">${b.percentage.toFixed(1)}%</div>` : ''}
+            ${showPct  ? `<div style="opacity:.75;font-size:${Math.max(fontSize - 2, 8)}px">${b.percentage.toFixed(1)}%</div>` : ''}
         `;
-        div.addEventListener('mouseover', () => div.style.filter = 'brightness(1.15)');
-        div.addEventListener('mouseout',  () => div.style.filter = '');
+        div.addEventListener('mouseover', () => { div.style.filter = 'brightness(1.15)'; });
+        div.addEventListener('mouseout',  () => { div.style.filter = ''; });
+        div.addEventListener('click', () => {
+            window.location.href = `/stock_analysis?symbol=${encodeURIComponent(b.symbol)}`;
+        });
         container.appendChild(div);
     });
 }
@@ -130,10 +140,14 @@ function createPortfolioChart(data) {
     const canvas = document.getElementById('portfolioChart');
     if (!canvas) return;
 
+    if (portfolioChart) {
+        portfolioChart.destroy();
+        portfolioChart = null;
+    }
+
+    if (!data.labels.length) return;
+
     const colors = data.labels.map((_, i) => PALETTE[i % PALETTE.length]);
-
-    if (portfolioChart) portfolioChart.destroy();
-
     portfolioChart = new Chart(canvas.getContext('2d'), {
         type: 'doughnut',
         data: {
@@ -149,13 +163,13 @@ function createPortfolioChart(data) {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-                legend: {position: 'right', labels: {font: {size: 12}, padding: 12}},
+                legend: {display: data.labels.length <= 15, position: 'right', labels: {font: {size: 12}, padding: 10, boxWidth: 12}},
                 title: {display: false},
                 tooltip: {
                     callbacks: {
                         label: ctx => {
                             const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
-                            const pct   = ((ctx.parsed / total) * 100).toFixed(1);
+                            const pct   = total ? ((ctx.parsed / total) * 100).toFixed(1) : '0.0';
                             return ` ${ctx.label}: ${pct}%`;
                         }
                     }
@@ -170,15 +184,15 @@ function updateChartFromTable() {
     const table = document.getElementById('portfolioTable');
     if (!table) return;
 
-    const rows      = Array.from(table.getElementsByTagName('tbody')[0].rows);
-    const pieData   = {labels: [], values: []};
-    const heatData  = [];
+    const rows     = Array.from(table.getElementsByTagName('tbody')[0].rows);
+    const pieData  = {labels: [], values: []};
+    const heatData = [];
 
     rows.forEach(row => {
-        if (!row.getAttribute('data-id')) return; // skip loading/empty rows
-        const symbol  = row.cells[0].textContent.trim();
-        const pctPort = parseFloat(row.cells[7].textContent);  // % portfólio
-        const pctPerf = parseFloat(row.cells[6].textContent);  // % G/P
+        if (!row.getAttribute('data-id')) return;
+        const symbol  = row.getAttribute('data-symbol') || row.cells[0].textContent.trim();
+        const pctPort = parseFloat(row.cells[7].textContent);
+        const pctPerf = parseFloat(row.cells[6].textContent);
 
         if (!isNaN(pctPort) && pctPort > 0) {
             pieData.labels.push(symbol);
@@ -187,8 +201,10 @@ function updateChartFromTable() {
         }
     });
 
-    if (pieData.labels.length) {
-        createPortfolioChart(pieData);
-        updateHeatmap(heatData);
-    }
+    createPortfolioChart(pieData);
+    updateHeatmap(heatData);
 }
+
+window.addEventListener('resize', () => {
+    if (_lastHeatData.length) updateHeatmap(_lastHeatData);
+});

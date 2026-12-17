@@ -1,18 +1,29 @@
-from flask import Flask, render_template, request, jsonify, Response, redirect, url_for, flash
-import yfinance as yf
-from flask_sqlalchemy import SQLAlchemy
-from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
-from werkzeug.security import generate_password_hash, check_password_hash
-from valuation import calculate_stock_valuation
-from calculos import calculate_stock_metrics
 from collections import defaultdict
-from datetime import datetime
-import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 import csv
 import io
+import json
+import math
+import os
+import re
+import time
+
+from flask import Flask, Response, flash, jsonify, redirect, render_template, request, url_for
+from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
+from flask_sqlalchemy import SQLAlchemy
+from werkzeug.security import check_password_hash, generate_password_hash
+import yfinance as yf
+
+from calculos import calculate_stock_metrics
+from valuation import calculate_stock_valuation
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-key-change-in-production')
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['REMEMBER_COOKIE_DURATION'] = timedelta(days=30)
 
 # Flask-Login
 login_manager = LoginManager(app)
@@ -26,11 +37,14 @@ DATABASE_URL = os.environ.get('DATABASE_URL', 'sqlite:///portfolio.db')
 if DATABASE_URL.startswith('postgres://'):
     DATABASE_URL = DATABASE_URL.replace('postgres://', 'postgresql://', 1)
 app.config['SQLALCHEMY_DATABASE_URI'] = DATABASE_URL
+app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db = SQLAlchemy(app)
 
-# Modelo de utilizadores
+# ── Modelos ──────────────────────────────────────────────────────────────────
+
+
 class User(UserMixin, db.Model):
-    id       = db.Column(db.Integer, primary_key=True)
+    id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(80), unique=True, nullable=False)
     password_hash = db.Column(db.String(256), nullable=False)
 
@@ -40,41 +54,67 @@ class User(UserMixin, db.Model):
     def check_password(self, pw):
         return check_password_hash(self.password_hash, pw)
 
-@login_manager.user_loader
-def load_user(user_id):
-    return db.session.get(User, int(user_id))
 
-# Modelo da tabela de portfólio
 class Stock(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    symbol = db.Column(db.String(10), nullable=False)
+    symbol = db.Column(db.String(15), nullable=False)
     quantity = db.Column(db.Float, nullable=False)
     purchase_price = db.Column(db.Float, nullable=False)
 
-# Modelo de alertas de preço
+
 class PriceAlert(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    symbol = db.Column(db.String(10), nullable=False)
+    symbol = db.Column(db.String(15), nullable=False)
     target_price = db.Column(db.Float, nullable=False)
     direction = db.Column(db.String(5), nullable=False)  # 'above' or 'below'
     active = db.Column(db.Boolean, default=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     triggered_at = db.Column(db.DateTime, nullable=True)
 
-# Modelo do histórico de transações
+
 class Transaction(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    symbol = db.Column(db.String(10), nullable=False)
+    symbol = db.Column(db.String(15), nullable=False)
     action = db.Column(db.String(10), nullable=False)  # 'compra' ou 'venda'
     quantity = db.Column(db.Float, nullable=False)
     price = db.Column(db.Float, nullable=False)
     total = db.Column(db.Float, nullable=False)
     date = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
-# Criação da base de dados e utilizador padrão
+
+class Watchlist(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    symbol = db.Column(db.String(15), nullable=False, unique=True)
+    note = db.Column(db.String(120), nullable=True)
+    added_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+@login_manager.user_loader
+def load_user(user_id):
+    try:
+        return db.session.get(User, int(user_id))
+    except (TypeError, ValueError):
+        return None
+
+
+@login_manager.unauthorized_handler
+def unauthorized():
+    api_prefixes = ('/api/', '/get_', '/add_stock', '/update_stock/', '/remove_stock/')
+    is_api = (
+        request.path.startswith(api_prefixes)
+        or request.is_json
+        or (request.path == '/stock_analysis' and request.method == 'POST')
+    )
+    if is_api:
+        return jsonify({'error': 'Autenticação necessária.'}), 401
+    next_url = request.full_path.rstrip('?')
+    return redirect(url_for('login', next=next_url))
+
+
+# Criação de todas as tabelas e utilizador inicial (incluindo Watchlist!)
 with app.app_context():
     db.create_all()
-    default_user = os.environ.get('ADMIN_USER', 'admin')
+    default_user = os.environ.get('ADMIN_USER', 'admin').strip() or 'admin'
     default_pass = os.environ.get('ADMIN_PASS', 'portfolio2026')
     if not User.query.filter_by(username=default_user).first():
         u = User(username=default_user)
@@ -82,9 +122,92 @@ with app.app_context():
         db.session.add(u)
         try:
             db.session.commit()
-            print(f"Utilizador criado: {default_user} / {default_pass}")
+            app.logger.info("Utilizador inicial criado: %s", default_user)
         except Exception:
             db.session.rollback()
+
+# ── Helpers de validação e cache TTL ─────────────────────────────────────────
+
+_SYMBOL_RE = re.compile(r'^[A-Z0-9.\-^=]{1,15}$')
+_PRICE_CACHE = {}
+_PRICE_TTL = 60  # segundos
+
+
+def get_json_body():
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def clean_symbol(raw):
+    if not isinstance(raw, str):
+        return ''
+    sym = raw.strip().upper()
+    return sym if _SYMBOL_RE.match(sym) else ''
+
+
+def parse_positive_float(val):
+    try:
+        num = float(val)
+        if math.isnan(num) or math.isinf(num) or num <= 0:
+            return None
+        return num
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_optional_float(val):
+    if val is None or val == '':
+        return None
+    try:
+        num = float(val)
+        if math.isnan(num) or math.isinf(num):
+            return None
+        return num
+    except (TypeError, ValueError):
+        return None
+
+
+def is_safe_next_url(target):
+    if not target:
+        return False
+    parts = urlsplit(target)
+    return not parts.scheme and not parts.netloc and target.startswith('/') and not target.startswith('//')
+
+
+def _fetch_latest_price(symbol):
+    """Obtém o último preço de fecho com cache de 60s."""
+    now = time.time()
+    cached = _PRICE_CACHE.get(('price', symbol))
+    if cached and (now - cached[1]) < _PRICE_TTL:
+        return cached[0]
+    try:
+        hist = yf.Ticker(symbol).history(period='5d')
+        if hist is not None and not hist.empty:
+            val = float(hist['Close'].dropna().iloc[-1])
+            if not math.isnan(val):
+                _PRICE_CACHE[('price', symbol)] = (val, now)
+                return val
+    except Exception:
+        pass
+    return None
+
+
+def _fetch_prices_parallel(symbols):
+    unique = list(dict.fromkeys(symbols))
+    if not unique:
+        return {}
+    workers = min(6, len(unique))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(_fetch_latest_price, unique))
+    return dict(zip(unique, results))
+
+
+# ── Healthcheck (público para Render) ────────────────────────────────────────
+
+@app.route('/health', methods=['GET'])
+def health():
+    return jsonify({'status': 'ok', 'app': 'PortfolioManager'}), 200
+
 
 # ── Autenticação ─────────────────────────────────────────────────────────────
 
@@ -98,158 +221,249 @@ def login():
         user = User.query.filter_by(username=username).first()
         if user and user.check_password(password):
             login_user(user, remember=request.form.get('remember') == 'on')
-            next_page = request.args.get('next')
-            return redirect(next_page or url_for('index'))
+            next_page = request.form.get('next') or request.args.get('next')
+            if is_safe_next_url(next_page):
+                return redirect(next_page)
+            return redirect(url_for('index'))
         flash('Utilizador ou palavra-passe incorretos.', 'error')
-    return render_template('login.html')
+    return render_template('login.html', next_url=request.args.get('next', ''))
+
 
 @app.route('/logout')
 @login_required
 def logout():
     logout_user()
+    flash('Sessão terminada com sucesso.', 'info')
     return redirect(url_for('login'))
+
 
 @app.route('/change_password', methods=['POST'])
 @login_required
 def change_password():
-    old_pw  = request.form.get('old_password', '')
-    new_pw  = request.form.get('new_password', '')
+    is_json = request.is_json
+    data = get_json_body() if is_json else request.form
+    old_pw = data.get('old_password', '')
+    new_pw = data.get('new_password', '')
+    confirm_pw = data.get('confirm_password')
+
     if not current_user.check_password(old_pw):
-        flash('Palavra-passe atual incorreta.', 'error')
+        msg = 'Palavra-passe atual incorreta.'
+        if is_json:
+            return jsonify({'error': msg}), 400
+        flash(msg, 'error')
     elif len(new_pw) < 6:
-        flash('A nova palavra-passe deve ter pelo menos 6 caracteres.', 'error')
+        msg = 'A nova palavra-passe deve ter pelo menos 6 caracteres.'
+        if is_json:
+            return jsonify({'error': msg}), 400
+        flash(msg, 'error')
+    elif confirm_pw is not None and new_pw != confirm_pw:
+        msg = 'As novas palavras-passe não coincidem.'
+        if is_json:
+            return jsonify({'error': msg}), 400
+        flash(msg, 'error')
     else:
         current_user.set_password(new_pw)
         db.session.commit()
-        flash('Palavra-passe alterada com sucesso.', 'success')
-    return redirect(url_for('index'))
+        msg = 'Palavra-passe alterada com sucesso.'
+        if is_json:
+            return jsonify({'message': msg}), 200
+        flash(msg, 'success')
+    return redirect(request.referrer if is_safe_next_url(urlsplit(request.referrer or '').path) else url_for('index'))
 
-# Rota para a página inicial
+
+# ── Páginas HTML ─────────────────────────────────────────────────────────────
+
 @app.route('/')
 @login_required
 def index():
     return render_template('index.html')
 
-# Rota para a página de portfólio
+
 @app.route('/portfolio')
 @login_required
 def portfolio():
     return render_template('portfolio.html')
 
-# Rota para a página de análise de ações
-@app.route('/stock_analysis')
+
+@app.route('/stock_analysis', methods=['GET'])
 @login_required
 def stock_analysis():
     return render_template('stock_analysis.html')
 
-# Rota para a página de cálculo DCF
+
 @app.route('/dcf')
 @login_required
 def dcf():
     return render_template('dcf.html')
 
+
+@app.route('/transactions')
+@login_required
+def transactions():
+    return render_template('transactions.html')
+
+
+@app.route('/watchlist')
+@login_required
+def watchlist():
+    return render_template('watchlist.html')
+
+
+@app.route('/chart')
+@login_required
+def chart_page():
+    return render_template('chart.html')
+
+
+@app.route('/comparator')
+@login_required
+def comparator():
+    return render_template('comparator.html')
+
+
+@app.route('/alerts')
+@login_required
+def alerts():
+    return render_template('alerts.html')
+
+
+# ── APIs de Avaliação e Análise ──────────────────────────────────────────────
+
 @app.route('/api/calculate_valuation', methods=['POST'])
+@login_required
 def calculate_valuation():
-    data = request.json
-    ticker = data.get('symbol')
-    overrides = {
-        'market_return':        data.get('market_return'),
-        'growth_rate':          data.get('growth_rate'),
-        'terminal_growth_rate': data.get('terminal_growth_rate'),
-    }
-    # Only pass keys where user provided a value
-    overrides = {k: v for k, v in overrides.items() if v is not None}
+    data = get_json_body()
+    ticker = clean_symbol(data.get('symbol', ''))
+    if not ticker:
+        return jsonify({'error': 'Ticker inválido ou em falta.'}), 400
+
+    overrides = {}
+    for key in ('market_return', 'growth_rate', 'terminal_growth_rate'):
+        if data.get(key) is not None:
+            val = parse_optional_float(data.get(key))
+            if val is None:
+                return jsonify({'error': f'Parâmetro inválido: {key}.'}), 400
+            overrides[key] = val
 
     try:
         result = calculate_stock_valuation(ticker, **overrides)
         return jsonify(result)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({'error': f'Erro no cálculo DCF: {e}'}), 500
 
-# Rota para obter o preço da ação
-@app.route('/get_price', methods=['POST'])
-def get_price():
-    symbol = request.json['symbol']
-    
+
+@app.route('/stock_analysis', methods=['POST'])
+@login_required
+def stock_info():
+    data = get_json_body()
+    symbol = clean_symbol(data.get('symbol', ''))
+    if not symbol:
+        return jsonify({'error': 'Símbolo inválido ou em falta.'}), 400
+
     try:
-        stock = yf.Ticker(symbol)
-        price = stock.history(period='1d')['Close'].iloc[-1]  # Preço de fechamento do último dia
-        return jsonify({'price': price})
-    except IndexError:
-        return jsonify({'error': 'Não foi possível obter o preço. Verifica o símbolo da ação.'}), 404
+        stock_data = calculate_stock_metrics(symbol)
+        return jsonify(stock_data)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 404
     except Exception as e:
+        return jsonify({'error': f'Erro ao analisar {symbol}: {e}'}), 500
+
+
+@app.route('/get_price', methods=['POST'])
+@login_required
+def get_price():
+    data = get_json_body()
+    symbol = clean_symbol(data.get('symbol', ''))
+    if not symbol:
+        return jsonify({'error': 'Símbolo inválido ou em falta.'}), 400
+
+    price = _fetch_latest_price(symbol)
+    if price is None:
+        return jsonify({'error': 'Não foi possível obter o preço. Verifica o símbolo da ação.'}), 404
+    return jsonify({'price': price})
+
+
+# ── APIs de Portfólio ────────────────────────────────────────────────────────
+
+@app.route('/add_stock', methods=['POST'])
+@login_required
+def add_stock():
+    data = get_json_body()
+    symbol = clean_symbol(data.get('symbol', ''))
+    quantity = parse_positive_float(data.get('quantity'))
+    purchase_price = parse_positive_float(data.get('purchase_price'))
+
+    if not symbol or quantity is None or purchase_price is None:
+        return jsonify({'error': 'Dados inválidos (ticker, quantidade > 0 e preço > 0 são obrigatórios).'}), 400
+
+    try:
+        new_stock = Stock(symbol=symbol, quantity=quantity, purchase_price=purchase_price)
+        db.session.add(new_stock)
+        db.session.commit()
+        return jsonify({'message': 'Ação adicionada com sucesso!', 'id': new_stock.id}), 201
+    except Exception as e:
+        db.session.rollback()
         return jsonify({'error': str(e)}), 500
 
-# Rota para adicionar uma ação ao portfólio
-@app.route('/add_stock', methods=['POST'])
-def add_stock():
-    data = request.json
-    new_stock = Stock(symbol=data['symbol'], quantity=data['quantity'], purchase_price=data['purchase_price'])
-    db.session.add(new_stock)
-    db.session.commit()
-    return jsonify({'message': 'Ação adicionada com sucesso!', 'id': new_stock.id}), 201
 
-# Rota para atualizar uma ação existente (quando se compra mais do mesmo)
 @app.route('/update_stock/<int:stock_id>', methods=['PUT'])
+@login_required
 def update_stock(stock_id):
     stock = db.session.get(Stock, stock_id)
     if not stock:
         return jsonify({'error': 'Ação não encontrada.'}), 404
-    data = request.json
-    if 'quantity' in data:
-        stock.quantity = data['quantity']
-    if 'purchase_price' in data:
-        stock.purchase_price = data['purchase_price']
-    db.session.commit()
-    return jsonify({'message': 'Ação atualizada com sucesso!'})
 
-# Rota para remover uma ação do portfólio
+    data = get_json_body()
+    if 'quantity' in data:
+        qty = parse_positive_float(data.get('quantity'))
+        if qty is None:
+            return jsonify({'error': 'Quantidade inválida (deve ser > 0).'}), 400
+        stock.quantity = qty
+    if 'purchase_price' in data:
+        price = parse_positive_float(data.get('purchase_price'))
+        if price is None:
+            return jsonify({'error': 'Preço inválido (deve ser > 0).'}), 400
+        stock.purchase_price = price
+
+    try:
+        db.session.commit()
+        return jsonify({'message': 'Ação atualizada com sucesso!'})
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/remove_stock/<int:stock_id>', methods=['DELETE'])
+@login_required
 def remove_stock(stock_id):
     stock_to_remove = db.session.get(Stock, stock_id)
-    if stock_to_remove:
+    if not stock_to_remove:
+        return jsonify({'error': 'Ação não encontrada.'}), 404
+    try:
         db.session.delete(stock_to_remove)
         db.session.commit()
         return jsonify({'message': 'Ação removida com sucesso!'}), 200
-    return jsonify({'error': 'Ação não encontrada.'}), 404
-
-# Nova rota para obter o portfólio completo
-@app.route('/get_portfolio', methods=['GET'])
-def get_portfolio():
-    stocks = Stock.query.all()
-    portfolio = []
-    for stock in stocks:
-        portfolio.append({
-            'id': stock.id,
-            'symbol': stock.symbol,
-            'quantity': stock.quantity,
-            'purchase_price': stock.purchase_price
-        })
-    return jsonify(portfolio)
-
-def format_percentage(value):
-    if isinstance(value, (int, float)):
-        return f"{value * 100:.2f}%".replace('.', ',')
-    return value
-
-def format_number(value):
-    if isinstance(value, (int, float)):
-        return f"${value:,}".replace(',', ' ')
-    return value
-
-# Rota para obter informações do estoque
-@app.route('/stock_analysis', methods=['POST'])
-def stock_info():
-    data = request.get_json()
-    symbol = data.get('symbol').upper()
-    
-    try:
-        stock_data = calculate_stock_metrics(symbol)
-        return jsonify(stock_data)
     except Exception as e:
+        db.session.rollback()
         return jsonify({'error': str(e)}), 500
 
+
+@app.route('/get_portfolio', methods=['GET'])
+@login_required
+def get_portfolio():
+    stocks = Stock.query.order_by(Stock.symbol.asc()).all()
+    return jsonify([{
+        'id': s.id,
+        'symbol': s.symbol,
+        'quantity': s.quantity,
+        'purchase_price': s.purchase_price,
+    } for s in stocks])
+
+
 @app.route('/api/portfolio_summary', methods=['GET'])
+@login_required
 def portfolio_summary():
     stocks = Stock.query.all()
     if not stocks:
@@ -258,42 +472,34 @@ def portfolio_summary():
             'profit_loss': 0, 'profit_loss_pct': 0, 'stocks': []
         })
 
-    # Agrupar por símbolo (pode haver entradas duplicadas na DB)
-    grouped = defaultdict(lambda: {'quantity': 0, 'total_cost': 0})
+    grouped = defaultdict(lambda: {'quantity': 0.0, 'total_cost': 0.0})
     for stock in stocks:
-        grouped[stock.symbol]['quantity'] += stock.quantity
-        grouped[stock.symbol]['total_cost'] += stock.quantity * stock.purchase_price
+        sym = stock.symbol.upper()
+        grouped[sym]['quantity'] += stock.quantity
+        grouped[sym]['total_cost'] += stock.quantity * stock.purchase_price
 
-    # Buscar preços atuais
-    prices = {}
-    for sym in grouped:
-        try:
-            hist = yf.Ticker(sym).history(period='5d')
-            prices[sym] = float(hist['Close'].iloc[-1]) if not hist.empty else None
-        except Exception:
-            prices[sym] = None
+    prices = _fetch_prices_parallel(list(grouped.keys()))
 
     stock_list = []
-    total_invested = 0
-    current_value = 0
+    total_invested = 0.0
+    current_value = 0.0
 
     for sym, data in grouped.items():
-        avg_price = data['total_cost'] / data['quantity'] if data['quantity'] else 0
+        avg_price = data['total_cost'] / data['quantity'] if data['quantity'] else 0.0
         invested = data['total_cost']
         price = prices.get(sym)
-        cur = data['quantity'] * price if price else None
-        pl = cur - invested if cur is not None else None
-        pl_pct = (pl / invested * 100) if pl is not None and invested else None
+        cur = data['quantity'] * price if price is not None else None
+        pl = (cur - invested) if cur is not None else None
+        pl_pct = (pl / invested * 100) if (pl is not None and invested > 0) else None
 
         total_invested += invested
-        if cur is not None:
-            current_value += cur
+        current_value += cur if cur is not None else invested
 
         stock_list.append({
             'symbol': sym,
             'quantity': data['quantity'],
             'avg_price': round(avg_price, 2),
-            'current_price': round(price, 2) if price else None,
+            'current_price': round(price, 2) if price is not None else None,
             'invested': round(invested, 2),
             'current_value': round(cur, 2) if cur is not None else None,
             'profit_loss': round(pl, 2) if pl is not None else None,
@@ -301,52 +507,60 @@ def portfolio_summary():
         })
 
     profit_loss = current_value - total_invested
-    profit_loss_pct = (profit_loss / total_invested * 100) if total_invested > 0 else 0
-
-    # Ordenar por % lucro/perda
-    stock_list.sort(key=lambda x: x['profit_loss_pct'] if x['profit_loss_pct'] is not None else 0, reverse=True)
+    profit_loss_pct = (profit_loss / total_invested * 100) if total_invested > 0 else 0.0
+    stock_list.sort(key=lambda x: x['profit_loss_pct'] if x['profit_loss_pct'] is not None else -999999, reverse=True)
 
     return jsonify({
         'total_invested': round(total_invested, 2),
         'current_value': round(current_value, 2),
         'profit_loss': round(profit_loss, 2),
         'profit_loss_pct': round(profit_loss_pct, 2),
-        'stocks': stock_list
+        'stocks': stock_list,
     })
 
-# Rota para a página de histórico
-@app.route('/transactions')
-@login_required
-def transactions():
-    return render_template('transactions.html')
 
-# Rota para registar uma transação
+# ── APIs de Transações ───────────────────────────────────────────────────────
+
 @app.route('/api/add_transaction', methods=['POST'])
+@login_required
 def add_transaction():
-    data = request.json
-    # Accept optional date for manual entry
+    data = get_json_body()
+    symbol = clean_symbol(data.get('symbol', ''))
+    action = str(data.get('action', '')).strip().lower()
+    quantity = parse_positive_float(data.get('quantity'))
+    price = parse_positive_float(data.get('price'))
+
+    if not symbol or action not in ('compra', 'venda') or quantity is None or price is None:
+        return jsonify({'error': 'Dados de transação inválidos.'}), 400
+
     tx_date = datetime.utcnow()
     if data.get('date'):
         try:
-            tx_date = datetime.fromisoformat(data['date'])
-        except Exception:
-            pass
-    t = Transaction(
-        symbol=data['symbol'].upper(),
-        action=data['action'],
-        quantity=float(data['quantity']),
-        price=float(data['price']),
-        total=float(data['quantity']) * float(data['price']),
-        date=tx_date
-    )
-    db.session.add(t)
-    db.session.commit()
-    return jsonify({'message': 'Transação registada com sucesso!', 'id': t.id}), 201
+            tx_date = datetime.fromisoformat(str(data['date']))
+        except ValueError:
+            return jsonify({'error': 'Formato de data inválido.'}), 400
 
-# Rota para obter todas as transações
+    try:
+        t = Transaction(
+            symbol=symbol,
+            action=action,
+            quantity=quantity,
+            price=price,
+            total=round(quantity * price, 4),
+            date=tx_date,
+        )
+        db.session.add(t)
+        db.session.commit()
+        return jsonify({'message': 'Transação registada com sucesso!', 'id': t.id}), 201
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/transactions', methods=['GET'])
+@login_required
 def get_transactions():
-    symbol = request.args.get('symbol', '').upper()
+    symbol = clean_symbol(request.args.get('symbol', ''))
     query = Transaction.query
     if symbol:
         query = query.filter_by(symbol=symbol)
@@ -359,215 +573,255 @@ def get_transactions():
         'price': t.price,
         'total': t.total,
         'date': t.date.strftime('%d/%m/%Y %H:%M'),
-        'date_iso': t.date.strftime('%Y-%m-%dT%H:%M:%S')
+        'date_iso': t.date.strftime('%Y-%m-%dT%H:%M:%S'),
     } for t in txs])
 
-# Rota para apagar uma transação
+
 @app.route('/api/transactions/<int:tx_id>', methods=['DELETE'])
+@login_required
 def delete_transaction(tx_id):
     t = db.session.get(Transaction, tx_id)
-    if t:
+    if not t:
+        return jsonify({'error': 'Transação não encontrada.'}), 404
+    try:
         db.session.delete(t)
         db.session.commit()
         return jsonify({'message': 'Transação removida.'}), 200
-    return jsonify({'error': 'Transação não encontrada.'}), 404
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
 
-# ── Watchlist ────────────────────────────────────────────────────────────────
 
-class Watchlist(db.Model):
-    id     = db.Column(db.Integer, primary_key=True)
-    symbol = db.Column(db.String(10), nullable=False, unique=True)
-    note   = db.Column(db.String(120), nullable=True)
-    added_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
-
-@app.route('/watchlist')
-@login_required
-def watchlist():
-    return render_template('watchlist.html')
+# ── APIs de Watchlist ────────────────────────────────────────────────────────
 
 @app.route('/api/watchlist', methods=['GET'])
+@login_required
 def get_watchlist():
     items = Watchlist.query.order_by(Watchlist.added_at.desc()).all()
-    return jsonify([{'id': w.id, 'symbol': w.symbol, 'note': w.note or '',
-                     'added_at': w.added_at.strftime('%d/%m/%Y')} for w in items])
+    return jsonify([{
+        'id': w.id,
+        'symbol': w.symbol,
+        'note': w.note or '',
+        'added_at': w.added_at.strftime('%d/%m/%Y'),
+    } for w in items])
+
 
 @app.route('/api/watchlist', methods=['POST'])
+@login_required
 def add_watchlist():
-    data   = request.json
-    symbol = data.get('symbol', '').upper().strip()
-    note   = data.get('note', '').strip()[:120]
+    data = get_json_body()
+    symbol = clean_symbol(data.get('symbol', ''))
+    note = str(data.get('note', '')).strip()[:120]
     if not symbol:
-        return jsonify({'error': 'Símbolo em falta.'}), 400
+        return jsonify({'error': 'Símbolo inválido ou em falta.'}), 400
     if Watchlist.query.filter_by(symbol=symbol).first():
         return jsonify({'error': f'{symbol} já está na watchlist.'}), 409
-    db.session.add(Watchlist(symbol=symbol, note=note))
-    db.session.commit()
-    return jsonify({'message': 'Adicionado.'}), 201
+    try:
+        w = Watchlist(symbol=symbol, note=note)
+        db.session.add(w)
+        db.session.commit()
+        return jsonify({'message': 'Adicionado à watchlist.', 'id': w.id}), 201
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
 
 @app.route('/api/watchlist/<int:wid>', methods=['DELETE'])
+@login_required
 def delete_watchlist(wid):
     w = db.session.get(Watchlist, wid)
     if not w:
         return jsonify({'error': 'Não encontrado.'}), 404
-    db.session.delete(w)
-    db.session.commit()
-    return jsonify({'message': 'Removido.'})
+    try:
+        db.session.delete(w)
+        db.session.commit()
+        return jsonify({'message': 'Removido.'})
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+
+def _fetch_watchlist_item(sym):
+    now = time.time()
+    cached = _PRICE_CACHE.get(('wl', sym))
+    if cached and (now - cached[1]) < _PRICE_TTL:
+        return sym, cached[0]
+    try:
+        tk = yf.Ticker(sym)
+        info = tk.info or {}
+        hist = tk.history(period='5d')
+        closes = hist['Close'].dropna() if hist is not None and not hist.empty else []
+        prev = float(closes.iloc[-2]) if len(closes) >= 2 else None
+        price = float(closes.iloc[-1]) if len(closes) >= 1 else None
+        chg_pct = round((price - prev) / prev * 100, 2) if (price is not None and prev) else None
+        data = {
+            'price': round(price, 2) if price is not None else None,
+            'chg_pct': chg_pct,
+            'market_cap': info.get('marketCap'),
+            'pe': info.get('trailingPE'),
+            'week52_high': info.get('fiftyTwoWeekHigh'),
+            'week52_low': info.get('fiftyTwoWeekLow'),
+            'volume': info.get('regularMarketVolume'),
+            'name': info.get('longName') or info.get('shortName') or sym,
+        }
+        _PRICE_CACHE[('wl', sym)] = (data, now)
+        return sym, data
+    except Exception:
+        return sym, {'error': True}
+
 
 @app.route('/api/watchlist/prices', methods=['POST'])
-def watchlist_prices():
-    """Recebe lista de símbolos, devolve preço + variação diária + métricas."""
-    symbols = request.json.get('symbols', [])
-    result  = {}
-    for sym in symbols:
-        try:
-            tk   = yf.Ticker(sym)
-            info = tk.info
-            hist = tk.history(period='2d')
-            prev  = float(hist['Close'].iloc[-2]) if len(hist) >= 2 else None
-            price = float(hist['Close'].iloc[-1]) if not hist.empty else None
-            chg_pct = round((price - prev) / prev * 100, 2) if price and prev else None
-            result[sym] = {
-                'price':        round(price, 2) if price else None,
-                'chg_pct':      chg_pct,
-                'market_cap':   info.get('marketCap'),
-                'pe':           info.get('trailingPE'),
-                'week52_high':  info.get('fiftyTwoWeekHigh'),
-                'week52_low':   info.get('fiftyTwoWeekLow'),
-                'volume':       info.get('regularMarketVolume'),
-                'name':         info.get('longName', sym),
-            }
-        except Exception:
-            result[sym] = {'error': True}
-    return jsonify(result)
-
-# ── Gráfico Histórico ────────────────────────────────────────────────────────
-
-@app.route('/chart')
 @login_required
-def chart_page():
-    return render_template('chart.html')
+def watchlist_prices():
+    data = get_json_body()
+    raw_symbols = data.get('symbols', [])
+    if not isinstance(raw_symbols, list):
+        return jsonify({'error': 'Lista de símbolos inválida.'}), 400
+    symbols = [s for s in (clean_symbol(x) for x in raw_symbols) if s][:30]
+    if not symbols:
+        return jsonify({})
+
+    workers = min(6, len(symbols))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pairs = list(pool.map(_fetch_watchlist_item, symbols))
+    return jsonify(dict(pairs))
+
+
+# ── API de Gráfico Histórico ─────────────────────────────────────────────────
 
 @app.route('/api/history', methods=['GET'])
+@login_required
 def get_history():
-    symbol = request.args.get('symbol', '').upper().strip()
-    period = request.args.get('period', '1y')   # 1w 1mo 3mo 6mo 1y 2y 5y
+    symbol = clean_symbol(request.args.get('symbol', ''))
+    period = request.args.get('period', '1y').strip()
     if not symbol:
-        return jsonify({'error': 'Símbolo em falta.'}), 400
+        return jsonify({'error': 'Símbolo inválido ou em falta.'}), 400
 
     period_map = {
         '1w': '5d', '1mo': '1mo', '3mo': '3mo',
-        '6mo': '6mo', '1y': '1y', '2y': '2y', '5y': '5y'
+        '6mo': '6mo', '1y': '1y', '2y': '2y', '5y': '5y',
     }
-    yf_period = period_map.get(period, '1y')
-    interval  = '1d' if period not in ('1w',) else '1h'
+    if period not in period_map:
+        period = '1y'
+    yf_period = period_map[period]
+    interval = '1h' if period == '1w' else '1d'
 
     try:
-        tk   = yf.Ticker(symbol)
+        tk = yf.Ticker(symbol)
         hist = tk.history(period=yf_period, interval=interval)
-        if hist.empty:
+        if hist is None or hist.empty:
             return jsonify({'error': f'Sem dados para {symbol}.'}), 404
 
-        info = tk.info
-        closes = hist['Close'].tolist()
+        info = tk.info or {}
+        closes = [float(v) for v in hist['Close'].tolist()]
 
-        # Médias móveis
-        def ma(closes, n):
-            result = [None] * len(closes)
-            for i in range(n - 1, len(closes)):
-                result[i] = round(sum(closes[i - n + 1:i + 1]) / n, 4)
-            return result
+        def ma(values, n):
+            res = [None] * len(values)
+            for i in range(n - 1, len(values)):
+                res[i] = round(sum(values[i - n + 1:i + 1]) / n, 4)
+            return res
 
-        dates   = [str(d.date()) if hasattr(d, 'date') else str(d)[:10] for d in hist.index]
+        if period == '1w':
+            dates = [d.strftime('%d/%m %H:%M') if hasattr(d, 'strftime') else str(d)[:16] for d in hist.index]
+        else:
+            dates = [str(d.date()) if hasattr(d, 'date') else str(d)[:10] for d in hist.index]
+
+        cur_price = info.get('currentPrice') or info.get('regularMarketPrice') or round(closes[-1], 2)
         payload = {
-            'symbol':   symbol,
-            'name':     info.get('longName', symbol),
+            'symbol': symbol,
+            'name': info.get('longName') or info.get('shortName') or symbol,
             'currency': info.get('currency', 'USD'),
-            'dates':    dates,
-            'close':    [round(float(v), 4) for v in closes],
-            'open':     [round(float(v), 4) for v in hist['Open'].tolist()],
-            'high':     [round(float(v), 4) for v in hist['High'].tolist()],
-            'low':      [round(float(v), 4) for v in hist['Low'].tolist()],
-            'volume':   [int(v) for v in hist['Volume'].tolist()],
-            'ma50':     ma(closes, 50),
-            'ma200':    ma(closes, 200),
-            'current_price': info.get('currentPrice') or round(float(closes[-1]), 2),
-            'chg':      round((closes[-1] - closes[0]) / closes[0] * 100, 2) if closes[0] else 0,
+            'period': period,
+            'dates': dates,
+            'close': [round(v, 4) for v in closes],
+            'open': [round(float(v), 4) for v in hist['Open'].tolist()],
+            'high': [round(float(v), 4) for v in hist['High'].tolist()],
+            'low': [round(float(v), 4) for v in hist['Low'].tolist()],
+            'volume': [int(v) if not math.isnan(v) else 0 for v in hist['Volume'].tolist()],
+            'ma50': ma(closes, 50),
+            'ma200': ma(closes, 200),
+            'week52_high': info.get('fiftyTwoWeekHigh'),
+            'week52_low': info.get('fiftyTwoWeekLow'),
+            'current_price': round(float(cur_price), 2),
+            'chg': round((closes[-1] - closes[0]) / closes[0] * 100, 2) if closes and closes[0] else 0.0,
         }
         return jsonify(payload)
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-# ── Comparador de Ações ──────────────────────────────────────────────────────
 
-@app.route('/comparator')
-@login_required
-def comparator():
-    return render_template('comparator.html')
+# ── API de Comparador de Ações ───────────────────────────────────────────────
+
+def _fetch_compare_item(sym):
+    try:
+        tk = yf.Ticker(sym)
+        info = tk.info or {}
+        hist = tk.history(period='1y')
+
+        def g(key, default=None):
+            v = info.get(key)
+            return v if v is not None else default
+
+        chg_1y = None
+        if hist is not None and len(hist) >= 2:
+            start = float(hist['Close'].iloc[0])
+            end = float(hist['Close'].iloc[-1])
+            chg_1y = round((end - start) / start * 100, 2) if start else None
+
+        div_yield = g('trailingAnnualDividendYield')
+        if div_yield is None and g('dividendYield') is not None:
+            div_yield = float(g('dividendYield')) / 100.0
+
+        return {
+            'symbol': sym,
+            'name': g('longName') or g('shortName') or sym,
+            'price': g('currentPrice') or g('regularMarketPrice'),
+            'market_cap': g('marketCap'),
+            'pe': g('trailingPE'),
+            'forward_pe': g('forwardPE'),
+            'pb': g('priceToBook'),
+            'ps': g('priceToSalesTrailing12Months'),
+            'peg': g('trailingPegRatio') or g('pegRatio'),
+            'eps': g('trailingEps'),
+            'roe': g('returnOnEquity'),
+            'roa': g('returnOnAssets'),
+            'profit_margin': g('profitMargins'),
+            'gross_margin': g('grossMargins'),
+            'op_margin': g('operatingMargins'),
+            'revenue_growth': g('revenueGrowth'),
+            'earnings_growth': g('earningsGrowth'),
+            'dividend_yield': div_yield,
+            'beta': g('beta'),
+            'week52_high': g('fiftyTwoWeekHigh'),
+            'week52_low': g('fiftyTwoWeekLow'),
+            'debt_to_equity': g('debtToEquity'),
+            'current_ratio': g('currentRatio'),
+            'chg_1y': chg_1y,
+        }
+    except Exception as e:
+        return {'symbol': sym, 'error': str(e)}
+
 
 @app.route('/api/compare', methods=['POST'])
+@login_required
 def compare_stocks():
-    symbols = request.json.get('symbols', [])
-    symbols = [s.upper().strip() for s in symbols if s.strip()][:4]
+    data = get_json_body()
+    raw = data.get('symbols', [])
+    if not isinstance(raw, list):
+        return jsonify({'error': 'Lista de símbolos inválida.'}), 400
+    symbols = list(dict.fromkeys(s for s in (clean_symbol(x) for x in raw) if s))[:4]
     if not symbols:
-        return jsonify({'error': 'Sem símbolos.'}), 400
+        return jsonify({'error': 'Sem símbolos válidos.'}), 400
 
-    results = []
-    for sym in symbols:
-        try:
-            tk = yf.Ticker(sym)
-            info = tk.info
-            hist = tk.history(period='1y')
-
-            def g(key, default=None):
-                v = info.get(key)
-                return v if v is not None else default
-
-            # Variação 1 ano
-            chg_1y = None
-            if len(hist) >= 2:
-                start = float(hist['Close'].iloc[0])
-                end   = float(hist['Close'].iloc[-1])
-                chg_1y = round((end - start) / start * 100, 2) if start else None
-
-            results.append({
-                'symbol':          sym,
-                'name':            g('longName', sym),
-                'price':           g('currentPrice') or g('regularMarketPrice'),
-                'market_cap':      g('marketCap'),
-                'pe':              g('trailingPE'),
-                'forward_pe':      g('forwardPE'),
-                'pb':              g('priceToBook'),
-                'ps':              g('priceToSalesTrailing12Months'),
-                'peg':             g('trailingPegRatio') or g('pegRatio'),
-                'eps':             g('trailingEps'),
-                'roe':             g('returnOnEquity'),
-                'roa':             g('returnOnAssets'),
-                'profit_margin':   g('profitMargins'),
-                'gross_margin':    g('grossMargins'),
-                'op_margin':       g('operatingMargins'),
-                'revenue_growth':  g('revenueGrowth'),
-                'earnings_growth': g('earningsGrowth'),
-                'dividend_yield':  g('dividendYield'),
-                'beta':            g('beta'),
-                'week52_high':     g('fiftyTwoWeekHigh'),
-                'week52_low':      g('fiftyTwoWeekLow'),
-                'debt_to_equity':  g('debtToEquity'),
-                'current_ratio':   g('currentRatio'),
-                'chg_1y':          chg_1y,
-            })
-        except Exception as e:
-            results.append({'symbol': sym, 'error': str(e)})
-
+    with ThreadPoolExecutor(max_workers=len(symbols)) as pool:
+        results = list(pool.map(_fetch_compare_item, symbols))
     return jsonify(results)
 
-# ── Alertas de Preço ──────────────────────────────────────────────────────────
 
-@app.route('/alerts')
-@login_required
-def alerts():
-    return render_template('alerts.html')
+# ── APIs de Alertas de Preço ─────────────────────────────────────────────────
 
 @app.route('/api/alerts', methods=['GET'])
+@login_required
 def get_alerts():
     alerts_list = PriceAlert.query.order_by(PriceAlert.active.desc(), PriceAlert.created_at.desc()).all()
     return jsonify([{
@@ -577,57 +831,65 @@ def get_alerts():
         'direction': a.direction,
         'active': a.active,
         'created_at': a.created_at.strftime('%d/%m/%Y %H:%M'),
-        'triggered_at': a.triggered_at.strftime('%d/%m/%Y %H:%M') if a.triggered_at else None
+        'triggered_at': a.triggered_at.strftime('%d/%m/%Y %H:%M') if a.triggered_at else None,
     } for a in alerts_list])
 
+
 @app.route('/api/alerts', methods=['POST'])
+@login_required
 def add_alert():
-    data = request.json
-    symbol = data.get('symbol', '').upper().strip()
-    target_price = data.get('target_price')
-    direction = data.get('direction')  # 'above' or 'below'
+    data = get_json_body()
+    symbol = clean_symbol(data.get('symbol', ''))
+    target_price = parse_positive_float(data.get('target_price'))
+    direction = str(data.get('direction', '')).strip().lower()
 
     if not symbol or target_price is None or direction not in ('above', 'below'):
-        return jsonify({'error': 'Dados inválidos.'}), 400
+        return jsonify({'error': 'Dados inválidos (ticker, preço alvo > 0 e direção above/below).'}), 400
 
-    alert = PriceAlert(symbol=symbol, target_price=float(target_price), direction=direction)
-    db.session.add(alert)
-    db.session.commit()
-    return jsonify({'message': 'Alerta criado.', 'id': alert.id}), 201
+    try:
+        alert = PriceAlert(symbol=symbol, target_price=target_price, direction=direction)
+        db.session.add(alert)
+        db.session.commit()
+        return jsonify({'message': 'Alerta criado.', 'id': alert.id}), 201
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
 
 @app.route('/api/alerts/<int:alert_id>', methods=['DELETE'])
+@login_required
 def delete_alert(alert_id):
     alert = db.session.get(PriceAlert, alert_id)
-    if alert:
+    if not alert:
+        return jsonify({'error': 'Alerta não encontrado.'}), 404
+    try:
         db.session.delete(alert)
         db.session.commit()
         return jsonify({'message': 'Alerta removido.'}), 200
-    return jsonify({'error': 'Alerta não encontrado.'}), 404
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
 
 @app.route('/api/alerts/check', methods=['GET'])
+@login_required
 def check_alerts():
-    """Verifica alertas activos contra preços actuais. Marca os disparados."""
+    """Verifica alertas ativos contra preços atuais e marca os disparados."""
     active_alerts = PriceAlert.query.filter_by(active=True).all()
     if not active_alerts:
         return jsonify([])
 
-    # Buscar preços únicos
-    symbols = list({a.symbol for a in active_alerts})
-    prices = {}
-    for sym in symbols:
-        try:
-            hist = yf.Ticker(sym).history(period='1d')
-            prices[sym] = float(hist['Close'].iloc[-1]) if not hist.empty else None
-        except Exception:
-            prices[sym] = None
+    prices = _fetch_prices_parallel([a.symbol for a in active_alerts])
 
     triggered = []
     for a in active_alerts:
         price = prices.get(a.symbol)
         if price is None:
             continue
-        hit = (a.direction == 'above' and price >= a.target_price) or \
-              (a.direction == 'below' and price <= a.target_price)
+        hit = (
+            (a.direction == 'above' and price >= a.target_price)
+            or (a.direction == 'below' and price <= a.target_price)
+        )
         if hit:
             a.active = False
             a.triggered_at = datetime.utcnow()
@@ -636,13 +898,167 @@ def check_alerts():
                 'symbol': a.symbol,
                 'target_price': a.target_price,
                 'direction': a.direction,
-                'current_price': round(price, 2)
+                'current_price': round(price, 2),
             })
 
     if triggered:
-        db.session.commit()
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
 
     return jsonify(triggered)
+
+
+# ── Backup & Restauro JSON Completo ──────────────────────────────────────────
+
+@app.route('/api/backup', methods=['GET'])
+@login_required
+def export_backup():
+    payload = {
+        'version': 1,
+        'app': 'PortfolioManager',
+        'exported_at': datetime.utcnow().isoformat() + 'Z',
+        'stocks': [{
+            'symbol': s.symbol,
+            'quantity': s.quantity,
+            'purchase_price': s.purchase_price,
+        } for s in Stock.query.all()],
+        'transactions': [{
+            'symbol': t.symbol,
+            'action': t.action,
+            'quantity': t.quantity,
+            'price': t.price,
+            'total': t.total,
+            'date': t.date.isoformat(),
+        } for t in Transaction.query.order_by(Transaction.date.asc()).all()],
+        'watchlist': [{
+            'symbol': w.symbol,
+            'note': w.note or '',
+            'added_at': w.added_at.isoformat(),
+        } for w in Watchlist.query.all()],
+        'alerts': [{
+            'symbol': a.symbol,
+            'target_price': a.target_price,
+            'direction': a.direction,
+            'active': a.active,
+            'created_at': a.created_at.isoformat(),
+            'triggered_at': a.triggered_at.isoformat() if a.triggered_at else None,
+        } for a in PriceAlert.query.all()],
+    }
+    filename = f"portfoliomanager-backup-{datetime.utcnow().strftime('%Y%m%d')}.json"
+    return Response(
+        json.dumps(payload, indent=2, ensure_ascii=False),
+        mimetype='application/json',
+        headers={'Content-Disposition': f'attachment; filename={filename}'},
+    )
+
+
+@app.route('/api/restore', methods=['POST'])
+@login_required
+def import_backup():
+    data = get_json_body()
+    if not data or not any(k in data for k in ('stocks', 'transactions', 'watchlist', 'alerts')):
+        return jsonify({'error': 'Ficheiro de backup JSON inválido.'}), 400
+
+    mode = str(data.get('mode', 'replace')).lower()
+    if mode not in ('replace', 'merge'):
+        mode = 'replace'
+
+    counts = {'stocks': 0, 'transactions': 0, 'watchlist': 0, 'alerts': 0}
+
+    try:
+        if mode == 'replace':
+            Stock.query.delete()
+            Transaction.query.delete()
+            Watchlist.query.delete()
+            PriceAlert.query.delete()
+
+        for item in data.get('stocks', []) or []:
+            if not isinstance(item, dict):
+                continue
+            sym = clean_symbol(item.get('symbol', ''))
+            qty = parse_positive_float(item.get('quantity'))
+            price = parse_positive_float(item.get('purchase_price'))
+            if sym and qty is not None and price is not None:
+                db.session.add(Stock(symbol=sym, quantity=qty, purchase_price=price))
+                counts['stocks'] += 1
+
+        for item in data.get('transactions', []) or []:
+            if not isinstance(item, dict):
+                continue
+            sym = clean_symbol(item.get('symbol', ''))
+            action = str(item.get('action', '')).lower()
+            qty = parse_positive_float(item.get('quantity'))
+            price = parse_positive_float(item.get('price'))
+            if sym and action in ('compra', 'venda') and qty is not None and price is not None:
+                dt = datetime.utcnow()
+                if item.get('date'):
+                    try:
+                        dt = datetime.fromisoformat(str(item['date']).replace('Z', ''))
+                    except ValueError:
+                        pass
+                db.session.add(Transaction(
+                    symbol=sym, action=action, quantity=qty,
+                    price=price, total=round(qty * price, 4), date=dt,
+                ))
+                counts['transactions'] += 1
+
+        existing_wl = {w.symbol for w in Watchlist.query.all()} if mode == 'merge' else set()
+        for item in data.get('watchlist', []) or []:
+            if not isinstance(item, dict):
+                continue
+            sym = clean_symbol(item.get('symbol', ''))
+            if sym and sym not in existing_wl:
+                dt = datetime.utcnow()
+                if item.get('added_at'):
+                    try:
+                        dt = datetime.fromisoformat(str(item['added_at']).replace('Z', ''))
+                    except ValueError:
+                        pass
+                db.session.add(Watchlist(
+                    symbol=sym,
+                    note=str(item.get('note', '')).strip()[:120],
+                    added_at=dt,
+                ))
+                existing_wl.add(sym)
+                counts['watchlist'] += 1
+
+        for item in data.get('alerts', []) or []:
+            if not isinstance(item, dict):
+                continue
+            sym = clean_symbol(item.get('symbol', ''))
+            tp = parse_positive_float(item.get('target_price'))
+            direction = str(item.get('direction', '')).lower()
+            if sym and tp is not None and direction in ('above', 'below'):
+                created = datetime.utcnow()
+                triggered = None
+                if item.get('created_at'):
+                    try:
+                        created = datetime.fromisoformat(str(item['created_at']).replace('Z', ''))
+                    except ValueError:
+                        pass
+                if item.get('triggered_at'):
+                    try:
+                        triggered = datetime.fromisoformat(str(item['triggered_at']).replace('Z', ''))
+                    except ValueError:
+                        pass
+                db.session.add(PriceAlert(
+                    symbol=sym,
+                    target_price=tp,
+                    direction=direction,
+                    active=bool(item.get('active', True)),
+                    created_at=created,
+                    triggered_at=triggered,
+                ))
+                counts['alerts'] += 1
+
+        db.session.commit()
+        return jsonify({'message': 'Backup restaurado com sucesso!', 'imported': counts}), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': f'Erro ao restaurar backup: {e}'}), 500
+
 
 # ── Exportar CSV ─────────────────────────────────────────────────────────────
 
@@ -652,22 +1068,26 @@ def make_csv(headers, rows, filename):
     w.writerow(headers)
     w.writerows(rows)
     return Response(
-        out.getvalue(),
-        mimetype='text/csv',
-        headers={'Content-Disposition': f'attachment; filename={filename}'}
+        '\ufeff' + out.getvalue(),
+        mimetype='text/csv; charset=utf-8',
+        headers={'Content-Disposition': f'attachment; filename={filename}'},
     )
 
+
 @app.route('/export/portfolio')
+@login_required
 def export_portfolio():
-    stocks = Stock.query.all()
+    stocks = Stock.query.order_by(Stock.symbol.asc()).all()
     headers = ['Símbolo', 'Quantidade', 'Preço Compra', 'Total Investido']
     rows = [(s.symbol, s.quantity, s.purchase_price,
              round(s.quantity * s.purchase_price, 2)) for s in stocks]
     return make_csv(headers, rows, 'portfolio.csv')
 
+
 @app.route('/export/transactions')
+@login_required
 def export_transactions():
-    symbol = request.args.get('symbol', '').upper()
+    symbol = clean_symbol(request.args.get('symbol', ''))
     q = Transaction.query
     if symbol:
         q = q.filter_by(symbol=symbol)
@@ -677,23 +1097,31 @@ def export_transactions():
              t.quantity, t.price, t.total) for t in txs]
     return make_csv(headers, rows, 'transacoes.csv')
 
+
 @app.route('/export/watchlist')
+@login_required
 def export_watchlist():
     items = Watchlist.query.order_by(Watchlist.added_at.desc()).all()
     headers = ['Ticker', 'Nota', 'Adicionado em']
     rows = [(w.symbol, w.note or '', w.added_at.strftime('%d/%m/%Y')) for w in items]
     return make_csv(headers, rows, 'watchlist.csv')
 
+
 @app.route('/export/alerts')
+@login_required
 def export_alerts():
-    alerts = PriceAlert.query.order_by(PriceAlert.created_at.desc()).all()
+    alerts_list = PriceAlert.query.order_by(PriceAlert.created_at.desc()).all()
     headers = ['Ticker', 'Preço Alvo', 'Condição', 'Estado', 'Criado em', 'Disparado em']
-    rows = [(a.symbol, a.target_price, a.direction,
-             'Activo' if a.active else 'Disparado',
-             a.created_at.strftime('%d/%m/%Y %H:%M'),
-             a.triggered_at.strftime('%d/%m/%Y %H:%M') if a.triggered_at else '') for a in alerts]
+    rows = [(
+        a.symbol, a.target_price, a.direction,
+        'Ativo' if a.active else 'Disparado',
+        a.created_at.strftime('%d/%m/%Y %H:%M'),
+        a.triggered_at.strftime('%d/%m/%Y %H:%M') if a.triggered_at else '',
+    ) for a in alerts_list]
     return make_csv(headers, rows, 'alertas.csv')
 
-# Executa o servidor
+
 if __name__ == '__main__':
-    app.run(debug=True)
+    port = int(os.environ.get('PORT', 5000))
+    debug = os.environ.get('FLASK_DEBUG', '0') == '1'
+    app.run(host='0.0.0.0', port=port, debug=debug)

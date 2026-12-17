@@ -1,18 +1,19 @@
 let fcfChart = null;
+let _lastTicker = '';
 let _autoRm = null;      // valor automático recebido do backend
 let _autoGrowth = null;  // valor automático de crescimento
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function fmtMoney(v, decimals = 2) {
     if (v == null || isNaN(v)) return '—';
-    return '$' + Math.abs(v).toLocaleString('pt-PT', {
+    const sign = v < 0 ? '-' : '';
+    return sign + '$' + Math.abs(v).toLocaleString('pt-PT', {
         minimumFractionDigits: decimals,
         maximumFractionDigits: decimals
     });
 }
 
 function fmtB(v) {
-    // Format large numbers in billions/millions
     if (v == null || isNaN(v)) return '—';
     const abs = Math.abs(v);
     const sign = v < 0 ? '-' : '';
@@ -38,19 +39,16 @@ function updateSliderLabels() {
 }
 
 function syncSlidersFromData(d) {
-    // Sync Rm slider to auto value from backend
     if (d.wacc_components && d.wacc_components.market_return != null) {
         _autoRm = d.wacc_components.market_return * 100;
         const rmSlider = document.getElementById('sliderRm');
         rmSlider.value = Math.min(20, Math.max(5, _autoRm)).toFixed(1);
     }
-    // Sync growth slider to auto value from backend
     if (d.growth_rate != null) {
         _autoGrowth = d.growth_rate * 100;
         const gSlider = document.getElementById('sliderGrowth');
         gSlider.value = Math.min(150, Math.max(-20, _autoGrowth)).toFixed(1);
     }
-    // Sync terminal slider
     if (d.terminal_growth_rate != null) {
         const tSlider = document.getElementById('sliderTerm');
         tSlider.value = Math.min(5, Math.max(0.5, d.terminal_growth_rate * 100)).toFixed(2);
@@ -63,6 +61,13 @@ function runValuation() {
     const ticker = document.getElementById('tickerInput').value.trim().toUpperCase();
     if (!ticker) { alert('Introduz um ticker.'); return; }
 
+    // Ao trocar de ticker, limpa os valores auto anteriores para não enviar overrides errados
+    if (ticker !== _lastTicker) {
+        _autoRm = null;
+        _autoGrowth = null;
+        _lastTicker = ticker;
+    }
+
     const rm     = parseFloat(document.getElementById('sliderRm').value) / 100;
     const growth = parseFloat(document.getElementById('sliderGrowth').value) / 100;
     const term   = parseFloat(document.getElementById('sliderTerm').value) / 100;
@@ -73,17 +78,14 @@ function runValuation() {
     document.getElementById('errorState').style.display  = 'none';
     document.getElementById('results').style.display     = 'none';
 
-    // Só envia override se o utilizador já tem os valores auto e os alterou
-    // Na primeira chamada (_auto* == null), deixa o backend calcular tudo automaticamente
     const rmOverride     = (_autoRm     != null && Math.abs(rm * 100     - _autoRm)     > 0.1) ? rm     : null;
     const growthOverride = (_autoGrowth != null && Math.abs(growth * 100 - _autoGrowth) > 0.1) ? growth : null;
 
-    const payload = { symbol: ticker };
+    const payload = { symbol: ticker, terminal_growth_rate: term };
     if (rmOverride     !== null) payload.market_return = rmOverride;
     if (growthOverride !== null) payload.growth_rate   = growthOverride;
-    payload.terminal_growth_rate = term;  // sempre enviado (utilizador controla)
 
-    fetch('/api/calculate_valuation', {
+    apiFetch('/api/calculate_valuation', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(payload)
@@ -95,7 +97,7 @@ function runValuation() {
 
         if (data.error) {
             document.getElementById('errorState').innerHTML =
-                `<strong>Erro:</strong> ${data.error}`;
+                `<strong>Erro:</strong> ${escapeHtml(data.error)}`;
             document.getElementById('errorState').style.display = 'block';
             return;
         }
@@ -106,7 +108,7 @@ function runValuation() {
         document.getElementById('loadingState').style.display = 'none';
         document.getElementById('btnCalc').disabled = false;
         document.getElementById('errorState').innerHTML =
-            `<strong>Erro de rede:</strong> ${err.message}`;
+            `<strong>Erro de rede:</strong> ${escapeHtml(err.message)}`;
         document.getElementById('errorState').style.display = 'block';
     });
 }
@@ -115,9 +117,8 @@ function runValuation() {
 function renderResults(d) {
     const price = d.current_price;
     const dcf   = d.dcf_value_per_share;
-    const mos   = (price && dcf) ? ((dcf - price) / price * 100) : null;
+    const mos   = (price && dcf != null) ? ((dcf - price) / price * 100) : null;
 
-    // ── Verdict banner ────────────────────────────────────────────────────────
     const banner = document.getElementById('verdictBanner');
     banner.className = 'verdict-banner';
     let icon, title, sub, cls;
@@ -135,17 +136,17 @@ function renderResults(d) {
     }
 
     banner.classList.add(cls);
-    document.getElementById('verdictIcon').textContent = icon;
+    document.getElementById('verdictIcon').textContent  = icon;
     document.getElementById('verdictTitle').textContent = title;
     document.getElementById('verdictSub').textContent   = sub;
     const mosSign = mos != null ? (mos >= 0 ? '+' : '') : '';
     document.getElementById('verdictMargin').innerHTML =
         `${mosSign}${mos != null ? mos.toFixed(1) + '%' : '—'}<span>Margem de Segurança</span>`;
 
-    // ── KPI cards ─────────────────────────────────────────────────────────────
-    document.getElementById('kpiPrice').textContent = price ? fmtMoney(price) : '—';
+    // KPI cards
+    document.getElementById('kpiPrice').textContent = price != null ? fmtMoney(price) : '—';
     document.getElementById('kpiName').textContent  = d.company_name || d.ticker;
-    document.getElementById('kpiDCF').textContent   = dcf  ? fmtMoney(dcf)  : '—';
+    document.getElementById('kpiDCF').textContent   = dcf != null ? fmtMoney(dcf) : '—';
 
     const mosEl = document.getElementById('kpiMOS');
     mosEl.textContent = mos != null ? (mos >= 0 ? '+' : '') + mos.toFixed(1) + '%' : '—';
@@ -153,25 +154,22 @@ function renderResults(d) {
 
     document.getElementById('kpiWACC').textContent = pct(d.wacc);
 
-    // ── Price position bar ────────────────────────────────────────────────────
-    if (price && dcf) {
+    // Price position bar
+    if (price != null && dcf != null && dcf > 0) {
         const minV = Math.min(price, dcf) * 0.85;
         const maxV = Math.max(price, dcf) * 1.15;
-        const range = maxV - minV;
+        const range = maxV - minV || 1;
         const pricePct = ((price - minV) / range * 100).toFixed(1);
 
         document.getElementById('barLabelMin').textContent = fmtMoney(minV);
         document.getElementById('barLabelMax').textContent = fmtMoney(maxV);
         document.getElementById('barFill').style.width = '100%';
 
-        // Marker = current price position
         document.getElementById('barMarker').style.left = pricePct + '%';
         document.getElementById('barMarkerLabel').textContent = 'Preço Atual ' + fmtMoney(price);
 
-        // DCF marker
         const dcfPct = ((dcf - minV) / range * 100).toFixed(1);
         const track  = document.getElementById('barTrack');
-        // Remove old DCF marker if any
         const old = track.querySelector('.dcf-marker');
         if (old) old.remove();
 
@@ -186,12 +184,12 @@ function renderResults(d) {
         track.appendChild(dcfMarker);
     }
 
-    // ── FCF chart ─────────────────────────────────────────────────────────────
+    // FCF chart
     if (fcfChart) { fcfChart.destroy(); fcfChart = null; }
 
     if (d.projected_fcf && d.projected_fcf.length) {
-        const labels = d.projected_fcf.map((_, i) => `Ano ${i + 1}`);
-        const colors = d.projected_fcf.map(v => v >= 0 ? 'rgba(39,174,96,.85)' : 'rgba(231,76,60,.85)');
+        const labels  = d.projected_fcf.map((_, i) => `Ano ${i + 1}`);
+        const colors  = d.projected_fcf.map(v => v >= 0 ? 'rgba(39,174,96,.85)' : 'rgba(231,76,60,.85)');
         const borders = d.projected_fcf.map(v => v >= 0 ? '#1e8449' : '#c0392b');
 
         fcfChart = new Chart(document.getElementById('fcfChart').getContext('2d'), {
@@ -235,10 +233,10 @@ function renderResults(d) {
         });
     }
 
-    // ── WACC breakdown ────────────────────────────────────────────────────────
-    const wc = d.wacc_components || {};
-    const eqW  = wc.equity_weight != null ? (wc.equity_weight * 100).toFixed(1) : null;
-    const debtW = wc.debt_weight  != null ? (wc.debt_weight  * 100).toFixed(1) : null;
+    // WACC breakdown
+    const wc    = d.wacc_components || {};
+    const eqW   = wc.equity_weight != null ? (wc.equity_weight * 100).toFixed(1) : null;
+    const debtW = wc.debt_weight   != null ? (wc.debt_weight   * 100).toFixed(1) : null;
 
     document.getElementById('waccBreakdown').innerHTML = `
         ${(eqW && debtW) ? `
@@ -256,26 +254,33 @@ function renderResults(d) {
         <div class="wacc-row"><span class="wacc-label">Retorno Mercado (Rm)</span><span class="wacc-val">${pct(wc.market_return)}</span></div>
         <div class="wacc-row"><span class="wacc-label">Custo Capital Próprio (Ke)</span><span class="wacc-val">${pct(wc.cost_of_equity)}</span></div>
         <div class="wacc-row"><span class="wacc-label">Custo Dívida (Kd)</span><span class="wacc-val">${pct(wc.cost_of_debt)}</span></div>
-        <div class="wacc-row"><span class="wacc-label">Taxa Imposto Efectiva</span><span class="wacc-val">${pct(wc.tax_rate)}</span></div>
+        <div class="wacc-row"><span class="wacc-label">Taxa Imposto Efetiva</span><span class="wacc-val">${pct(wc.tax_rate)}</span></div>
         <div class="wacc-row" style="border-top:2px solid #3498db;margin-top:4px;padding-top:9px">
             <span class="wacc-label" style="font-weight:700;color:#2c3e50">WACC Total</span>
             <span class="wacc-val" style="color:#3498db">${pct(d.wacc)}</span>
         </div>
     `;
 
-    // ── Assumptions ───────────────────────────────────────────────────────────
-    document.getElementById('aGrowth').textContent  = pct(d.growth_rate);
+    document.getElementById('aGrowth').textContent   = pct(d.growth_rate);
     document.getElementById('aTerminal').textContent = pct(d.terminal_growth_rate);
     document.getElementById('aTermVal').textContent  = fmtB(d.terminal_value);
 
-    // Show results
     document.getElementById('results').style.display = 'block';
 }
 
-// ── Enter key support + init sliders ─────────────────────────────────────────
+// ── Enter key + URL (?symbol= ou #TICKER) auto-run ───────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
     updateSliderLabels();
     document.getElementById('tickerInput').addEventListener('keydown', e => {
         if (e.key === 'Enter') runValuation();
     });
+
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get('symbol');
+    const fromHash  = window.location.hash ? window.location.hash.replace('#', '').trim() : '';
+    const autoSym   = (fromQuery || fromHash).trim().toUpperCase();
+    if (autoSym) {
+        document.getElementById('tickerInput').value = autoSym;
+        runValuation();
+    }
 });

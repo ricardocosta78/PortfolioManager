@@ -3,32 +3,28 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Alertas de Preço</title>
+    <title>Alertas de Preço — PortfolioManager</title>
+    {% include '_head_meta.html' %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
     <style>
-      .container { width: 90%; max-width: 1100px; margin: 30px auto; }
+      .container { width: 92%; max-width: 1100px; margin: 24px auto 40px; }
+      h1 { text-align: center; color: #2c3e50; margin-bottom: 24px; }
 
-      h1 { text-align: center; color: #2c3e50; margin-bottom: 28px; }
-
-      /* Formulário */
       .form-card {
         background: #fff; border-radius: 12px;
-        padding: 28px 32px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
-        margin-bottom: 28px;
+        padding: 24px 28px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
+        margin-bottom: 24px;
       }
       .form-card h2 {
-        margin: 0 0 22px; font-size: 15px; color: #2c3e50;
+        margin: 0 0 18px; font-size: 14px; color: #2c3e50;
         text-transform: uppercase; letter-spacing: .5px;
-        border-bottom: 2px solid #3498db; padding-bottom: 10px;
+        border-bottom: 2px solid #3498db; padding-bottom: 8px;
       }
       .form-row {
-        display: grid;
-        grid-template-columns: 160px 200px 220px auto;
-        gap: 16px;
-        align-items: end;
+        display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end;
       }
       .form-group {
-        display: flex; flex-direction: column; gap: 6px;
+        display: flex; flex-direction: column; gap: 6px; min-width: 150px; flex: 1;
       }
       .form-group label {
         font-size: 11px; color: #95a5a6;
@@ -38,35 +34,38 @@
       .form-group select {
         padding: 10px 14px; border: 1.5px solid #e0e0e0;
         border-radius: 7px; font-size: 14px; width: 100%;
-        box-sizing: border-box; background: #fafafa;
-        transition: border-color .2s, background .2s;
+        background: #fafafa; transition: border-color .2s, background .2s;
       }
       .form-group input:focus,
       .form-group select:focus {
         outline: none; border-color: #3498db; background: #fff;
       }
       .btn-add {
-        padding: 10px 26px; font-size: 14px; font-weight: 600;
+        padding: 10px 22px; font-size: 14px; font-weight: 600;
         border-radius: 7px; background: #3498db; color: #fff;
         border: none; cursor: pointer; width: auto; height: 42px;
         transition: background .2s;
       }
       .btn-add:hover { background: #2980b9; }
+      .btn-export {
+        padding: 10px 18px; background: #27ae60; color: #fff;
+        border-radius: 7px; font-size: 14px; font-weight: 600;
+        text-decoration: none; height: 42px; display: inline-flex; align-items: center;
+      }
+      .btn-export:hover { background: #219a52; }
 
-      /* Painéis */
       .panel {
         background: #fff; border-radius: 12px;
-        padding: 22px 24px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
-        margin-bottom: 24px;
+        padding: 20px 24px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
+        margin-bottom: 22px;
       }
       .panel h2 {
-        margin: 0 0 18px; font-size: 15px; color: #2c3e50;
+        margin: 0 0 16px; font-size: 14px; color: #2c3e50;
         text-transform: uppercase; letter-spacing: .5px;
-        border-bottom: 2px solid #3498db; padding-bottom: 10px;
+        border-bottom: 2px solid #3498db; padding-bottom: 8px;
       }
 
-      /* Tabela */
-      table { width: 100%; border-collapse: collapse; font-size: 14px; }
+      table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 540px; }
       th {
         text-align: left; padding: 11px 14px;
         background: #2c3e50; color: #fff;
@@ -89,69 +88,38 @@
 
       .btn-del {
         background: none; border: none; color: #e74c3c;
-        cursor: pointer; font-size: 17px; padding: 0; width: auto;
-        transition: color .2s;
+        cursor: pointer; font-size: 17px; padding: 2px 6px; width: auto;
       }
-      .btn-del:hover { color: #922b21; background: none; }
+      .btn-del:hover { color: #922b21; }
+      .empty { text-align: center; color: #95a5a6; padding: 36px 20px; font-size: 14px; }
 
-      .empty {
-        text-align: center; color: #bdc3c7;
-        padding: 40px 20px; font-size: 14px;
-      }
-
-      /* Banner */
       #alertBanner {
         display: none; background: #e67e22; color: #fff;
-        padding: 14px 20px; border-radius: 10px; margin-bottom: 22px;
+        padding: 14px 20px; border-radius: 10px; margin-bottom: 20px;
         font-weight: 700; font-size: 15px;
         box-shadow: 0 3px 10px rgba(230,126,34,.3);
       }
       #alertBanner ul { margin: 8px 0 0 20px; font-weight: 400; font-size: 14px; line-height: 1.7; }
-
-      @media (max-width: 800px) {
-        .form-row { grid-template-columns: 1fr 1fr; }
-        .btn-add   { grid-column: span 2; }
-        table { font-size: 12px; }
-        th, td { padding: 8px 10px; }
-      }
-      @media (max-width: 480px) {
-        .form-row { grid-template-columns: 1fr; }
-        .btn-add   { grid-column: span 1; }
-      }
     </style>
   </head>
   <body>
-    <nav class="main-nav">
-      <ul>
-        <li><a href="{{ url_for('index') }}">Home</a></li>
-        <li><a href="{{ url_for('portfolio') }}">Portfolio</a></li>
-        <li><a href="{{ url_for('stock_analysis') }}">Stock Analysis</a></li>
-        <li><a href="{{ url_for('dcf') }}">Valor Intrínseco</a></li>
-        <li><a href="{{ url_for('transactions') }}">Histórico</a></li>
-        <li><a href="{{ url_for('alerts') }}">Alertas</a></li>
-        <li><a href="{{ url_for('comparator') }}">Comparador</a></li>
-        <li><a href="{{ url_for('chart_page') }}">Gráfico</a></li>
-        <li><a href="{{ url_for('watchlist') }}">Watchlist</a></li>
-      </ul>
-    </nav>
+    {% include '_nav.html' %}
 
     <div class="container">
       <h1>Alertas de Preço</h1>
 
-      <!-- Banner de alertas disparados -->
       <div id="alertBanner"></div>
 
-      <!-- Formulário -->
       <div class="form-card">
         <h2>Novo Alerta</h2>
         <div class="form-row">
           <div class="form-group">
             <label>Ticker</label>
-            <input type="text" id="alertSymbol" placeholder="ex: AAPL" maxlength="10" />
+            <input type="text" id="alertSymbol" placeholder="ex: AAPL" maxlength="15" style="text-transform:uppercase" />
           </div>
           <div class="form-group">
             <label>Preço Alvo ($)</label>
-            <input type="number" id="alertPrice" placeholder="ex: 200.00" step="0.01" min="0" />
+            <input type="number" id="alertPrice" placeholder="ex: 200.00" step="0.01" min="0.01" />
           </div>
           <div class="form-group">
             <label>Condição</label>
@@ -160,21 +128,19 @@
               <option value="below">Desce abaixo de</option>
             </select>
           </div>
-          <button class="btn-add" onclick="createAlert()">Adicionar Alerta</button>
-          <a href="/export/alerts" style="padding:10px 20px;background:#27ae60;color:#fff;border-radius:7px;font-size:14px;font-weight:600;text-decoration:none;height:42px;display:flex;align-items:center;">⬇ Exportar CSV</a>
+          <button class="btn-add" onclick="createAlert()">+ Adicionar Alerta</button>
+          <a class="btn-export" href="/export/alerts">⬇ Exportar CSV</a>
         </div>
       </div>
 
-      <!-- Alertas Activos -->
       <div class="panel">
-        <h2>Alertas Activos</h2>
-        <div id="activeContainer"><div class="empty">A carregar...</div></div>
+        <h2>Alertas Ativos</h2>
+        <div class="table-scroll" id="activeContainer"><div class="empty">A carregar...</div></div>
       </div>
 
-      <!-- Alertas Disparados -->
       <div class="panel">
         <h2>Alertas Disparados</h2>
-        <div id="triggeredContainer"><div class="empty">A carregar...</div></div>
+        <div class="table-scroll" id="triggeredContainer"><div class="empty">A carregar...</div></div>
       </div>
     </div>
 
@@ -184,11 +150,12 @@
       }
 
       function loadAlerts() {
-        fetch('/api/alerts')
+        apiFetch('/api/alerts')
           .then(r => r.json())
           .then(data => {
-            const active    = data.filter(a => a.active);
-            const triggered = data.filter(a => !a.active);
+            const list      = Array.isArray(data) ? data : [];
+            const active    = list.filter(a => a.active);
+            const triggered = list.filter(a => !a.active);
             renderTable('activeContainer',    active,    true);
             renderTable('triggeredContainer', triggered, false);
           })
@@ -204,15 +171,18 @@
           el.innerHTML = '<div class="empty">Sem alertas.</div>';
           return;
         }
-        const rows = data.map(a => `
+        const rows = data.map(a => {
+          const dir = a.direction === 'above' ? 'above' : 'below';
+          return `
           <tr>
-            <td><strong>${a.symbol}</strong></td>
+            <td><strong>${escapeHtml(a.symbol)}</strong></td>
             <td>${fmtPrice(a.target_price)}</td>
-            <td><span class="badge ${a.direction}">${a.direction === 'above' ? '↑ Acima' : '↓ Abaixo'}</span></td>
-            <td><span class="badge ${a.active ? 'active' : 'triggered'}">${a.active ? 'Activo' : 'Disparado'}</span></td>
-            <td>${isActive ? a.created_at : (a.triggered_at || '—')}</td>
-            <td><button class="btn-del" onclick="deleteAlert(${a.id})" title="Apagar">🗑️</button></td>
-          </tr>`).join('');
+            <td><span class="badge ${dir}">${dir === 'above' ? '↑ Acima' : '↓ Abaixo'}</span></td>
+            <td><span class="badge ${a.active ? 'active' : 'triggered'}">${a.active ? 'Ativo' : 'Disparado'}</span></td>
+            <td>${escapeHtml(isActive ? a.created_at : (a.triggered_at || '—'))}</td>
+            <td><button class="btn-del" onclick="deleteAlert(${Number(a.id)})" title="Apagar">🗑️</button></td>
+          </tr>`;
+        }).join('');
 
         el.innerHTML = `
           <table>
@@ -236,7 +206,7 @@
           return;
         }
 
-        fetch('/api/alerts', {
+        apiFetch('/api/alerts', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({symbol, target_price: price, direction: dir})
@@ -253,27 +223,27 @@
 
       function deleteAlert(id) {
         if (!confirm('Apagar este alerta?')) return;
-        fetch(`/api/alerts/${id}`, {method: 'DELETE'})
+        apiFetch(`/api/alerts/${id}`, {method: 'DELETE'})
           .then(() => loadAlerts())
           .catch(() => alert('Erro ao apagar alerta.'));
       }
 
       function checkAlerts() {
-        fetch('/api/alerts/check')
+        apiFetch('/api/alerts/check')
           .then(r => r.json())
           .then(triggered => {
-            if (!triggered.length) return;
+            if (!Array.isArray(triggered) || !triggered.length) return;
             const banner = document.getElementById('alertBanner');
             const items = triggered.map(a =>
-              `<li>${a.symbol}: preço atual ${fmtPrice(a.current_price)} ${a.direction === 'above' ? 'subiu acima' : 'desceu abaixo'} de ${fmtPrice(a.target_price)}</li>`
+              `<li>${escapeHtml(a.symbol)}: preço atual ${fmtPrice(a.current_price)} ${a.direction === 'above' ? 'subiu acima' : 'desceu abaixo'} de ${fmtPrice(a.target_price)}</li>`
             ).join('');
             banner.innerHTML = `Alertas Disparados!<ul>${items}</ul>`;
             banner.style.display = 'block';
-            loadAlerts(); // Actualizar tabelas
-          });
+            loadAlerts();
+          })
+          .catch(() => {});
       }
 
-      // Enter no campo ticker
       document.addEventListener('DOMContentLoaded', () => {
         loadAlerts();
         checkAlerts();

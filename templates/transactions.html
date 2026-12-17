@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Histórico de Transações — Portfolio Manager</title>
+  <title>Histórico de Transações — PortfolioManager</title>
+  {% include '_head_meta.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
-    .page { width: 92%; max-width: 1250px; margin: 28px auto; }
+    .page { width: 92%; max-width: 1250px; margin: 24px auto 40px; }
 
-    /* ── Page header ── */
     .page-header {
       display: flex; align-items: center; justify-content: space-between;
       margin-bottom: 20px; flex-wrap: wrap; gap: 12px;
     }
-    .page-header h1 { margin: 0; font-size: 24px; color: #2c3e50; }
-    .header-actions { display: flex; gap: 10px; }
+    .page-header h1 { margin: 0; font-size: 24px; color: #2c3e50; text-align: left; }
+    .header-actions { display: flex; gap: 10px; flex-wrap: wrap; }
     .btn-primary {
       padding: 10px 20px; background: #3498db; color: #fff;
       border: none; border-radius: 8px; font-size: 14px;
@@ -25,11 +25,10 @@
     .btn-export {
       padding: 10px 20px; background: #27ae60; color: #fff;
       border-radius: 8px; font-size: 14px; font-weight: 600;
-      text-decoration: none; display: flex; align-items: center;
+      text-decoration: none; display: inline-flex; align-items: center;
     }
     .btn-export:hover { background: #219a52; }
 
-    /* ── KPI cards ── */
     .kpi-row {
       display: grid; grid-template-columns: repeat(4, 1fr);
       gap: 14px; margin-bottom: 20px;
@@ -47,13 +46,11 @@
     .kpi-value.pos { color: #27ae60; }
     .kpi-value.neg { color: #e74c3c; }
 
-    /* ── Mid row: chart + by-ticker ── */
     .mid-row {
       display: grid; grid-template-columns: 1.5fr 1fr;
       gap: 16px; margin-bottom: 20px;
     }
 
-    /* ── Panel ── */
     .panel {
       background: #fff; border-radius: 12px;
       box-shadow: 0 2px 10px rgba(0,0,0,.07);
@@ -67,7 +64,6 @@
     .mid-row .panel { margin-bottom: 0; }
     .chart-wrap { height: 240px; position: relative; }
 
-    /* ── By-ticker table ── */
     .ticker-table { width: 100%; border-collapse: collapse; font-size: 13px; }
     .ticker-table th {
       text-align: left; padding: 8px 10px;
@@ -84,7 +80,6 @@
     .pos { color: #27ae60; font-weight: 600; }
     .neg { color: #e74c3c; font-weight: 600; }
 
-    /* ── Filters ── */
     .filters {
       display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end;
       background: #fff; border-radius: 12px; padding: 16px 20px;
@@ -94,8 +89,7 @@
     .fg label { font-size: 11px; text-transform: uppercase; color: #95a5a6; font-weight: 700; }
     .fg input, .fg select {
       padding: 8px 12px; border: 1.5px solid #e0e0e0; border-radius: 7px;
-      font-size: 14px; background: #fafafa; box-sizing: border-box;
-      transition: border-color .2s;
+      font-size: 14px; background: #fafafa; transition: border-color .2s;
     }
     .fg input:focus, .fg select:focus { outline: none; border-color: #3498db; }
     .fg input[type="text"] { width: 150px; text-transform: uppercase; }
@@ -114,7 +108,6 @@
     }
     .btn-clear-f:hover { background: #dfe6e9; }
 
-    /* ── Transactions table ── */
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
     th {
       text-align: left; padding: 11px 14px;
@@ -140,16 +133,14 @@
       border-radius: 5px; width: auto;
     }
     .btn-del:hover { background: #fdeaea; }
+    .empty { text-align: center; color: #95a5a6; padding: 44px 16px; font-size: 14px; }
 
-    .empty { text-align: center; color: #bdc3c7; padding: 50px; font-size: 14px; }
-
-    /* ── Modal ── */
     .modal-overlay {
       position: fixed; inset: 0; background: rgba(0,0,0,.45);
-      display: flex; align-items: center; justify-content: center; z-index: 1000;
+      display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px;
     }
     .modal-box {
-      background: #fff; border-radius: 14px; padding: 30px 34px;
+      background: #fff; border-radius: 14px; padding: 28px 30px;
       width: 100%; max-width: 420px; box-shadow: 0 8px 40px rgba(0,0,0,.18);
     }
     .modal-box h2 {
@@ -158,11 +149,7 @@
     }
     .modal-form { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 20px; }
     .modal-form .fg.full { grid-column: span 2; }
-    .fg label { font-size: 11px; text-transform: uppercase; color: #7f8c8d; font-weight: 700; letter-spacing: .4px; margin-bottom: 4px; }
-    .fg input, .fg select {
-      padding: 10px 12px; border: 1.5px solid #e0e0e0; border-radius: 8px;
-      font-size: 14px; width: 100%; background: #fafafa; box-sizing: border-box;
-    }
+    .modal-form .fg input, .modal-form .fg select { width: 100%; }
     .modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
     .btn-cancel {
       padding: 10px 18px; background: #ecf0f1; color: #555;
@@ -181,30 +168,17 @@
       .mid-row { grid-template-columns: 1fr; }
     }
     @media (max-width: 560px) {
-      .kpi-row { grid-template-columns: 1fr 1fr; }
-      table { font-size: 12px; }
-      th, td { padding: 8px 10px; }
+      .kpi-value { font-size: 18px; }
+      .panel { padding: 14px; }
+      .modal-form { grid-template-columns: 1fr; }
+      .modal-form .fg.full { grid-column: span 1; }
     }
   </style>
 </head>
 <body>
-  <nav class="main-nav">
-    <ul>
-      <li><a href="{{ url_for('index') }}">Home</a></li>
-      <li><a href="{{ url_for('portfolio') }}">Portfolio</a></li>
-      <li><a href="{{ url_for('stock_analysis') }}">Stock Analysis</a></li>
-      <li><a href="{{ url_for('dcf') }}">Valor Intrínseco</a></li>
-      <li><a href="{{ url_for('transactions') }}">Histórico</a></li>
-      <li><a href="{{ url_for('alerts') }}">Alertas</a></li>
-      <li><a href="{{ url_for('comparator') }}">Comparador</a></li>
-      <li><a href="{{ url_for('chart_page') }}">Gráfico</a></li>
-      <li><a href="{{ url_for('watchlist') }}">Watchlist</a></li>
-    </ul>
-  </nav>
+  {% include '_nav.html' %}
 
   <div class="page">
-
-    <!-- Header -->
     <div class="page-header">
       <h1>Histórico de Transações</h1>
       <div class="header-actions">
@@ -213,7 +187,6 @@
       </div>
     </div>
 
-    <!-- KPI cards -->
     <div class="kpi-row">
       <div class="kpi-card">
         <div class="kpi-label">Total Transações</div>
@@ -233,23 +206,24 @@
       </div>
     </div>
 
-    <!-- Charts row -->
     <div class="mid-row">
       <div class="panel">
         <h2>Atividade Mensal</h2>
-        <div class="chart-wrap"><canvas id="activityChart"></canvas></div>
+        <div class="chart-wrap">
+          <div id="activityEmpty" class="empty" style="display:none;padding:80px 10px">Sem atividade registada.</div>
+          <canvas id="activityChart"></canvas>
+        </div>
       </div>
       <div class="panel">
         <h2>Resumo por Ativo</h2>
-        <div id="tickerSummary"><div class="empty" style="padding:30px">Sem dados.</div></div>
+        <div class="table-scroll" id="tickerSummary"><div class="empty" style="padding:30px">Sem dados.</div></div>
       </div>
     </div>
 
-    <!-- Filters -->
     <div class="filters">
       <div class="fg">
         <label>Ticker</label>
-        <input type="text" id="fTicker" placeholder="ex: AAPL" maxlength="10" />
+        <input type="text" id="fTicker" placeholder="ex: AAPL" maxlength="15" />
       </div>
       <div class="fg">
         <label>Tipo</label>
@@ -271,12 +245,10 @@
       <button class="btn-clear-f" onclick="clearFilter()">Limpar</button>
     </div>
 
-    <!-- Transactions table -->
     <div class="panel">
       <h2>Transações <span id="txCount" style="font-weight:400;color:#95a5a6;font-size:12px"></span></h2>
-      <div id="tableContainer"><div class="empty">A carregar...</div></div>
+      <div class="table-scroll" id="tableContainer"><div class="empty">A carregar...</div></div>
     </div>
-
   </div>
 
   <!-- Modal: Nova Transação -->
@@ -286,7 +258,7 @@
       <div class="modal-form">
         <div class="fg full">
           <label>Ticker</label>
-          <input id="mTicker" placeholder="ex: AAPL" maxlength="10" autocomplete="off" />
+          <input id="mTicker" placeholder="ex: AAPL" maxlength="15" autocomplete="off" />
         </div>
         <div class="fg">
           <label>Tipo</label>
@@ -297,7 +269,7 @@
         </div>
         <div class="fg">
           <label>Quantidade</label>
-          <input id="mQty" type="number" placeholder="ex: 10" min="0.001" step="any" />
+          <input id="mQty" type="number" placeholder="ex: 10" min="0.0001" step="any" />
         </div>
         <div class="fg">
           <label>Preço ($)</label>
@@ -316,11 +288,9 @@
   </div>
 
   <script>
-    // ── State ──────────────────────────────────────────────────────────────────
     let allTx = [];
     let actChart = null;
 
-    // ── Formatters ─────────────────────────────────────────────────────────────
     function fmt(v) {
       return '$' + Math.abs(parseFloat(v)).toLocaleString('pt-PT', {
         minimumFractionDigits: 2, maximumFractionDigits: 2
@@ -330,13 +300,12 @@
       return (v >= 0 ? '+' : '-') + fmt(v);
     }
 
-    // ── Load ───────────────────────────────────────────────────────────────────
     function loadTransactions() {
-      fetch('/api/transactions')
+      apiFetch('/api/transactions')
         .then(r => r.json())
         .then(data => {
-          allTx = data;
-          renderAll(data);
+          allTx = Array.isArray(data) ? data : [];
+          renderAll(allTx);
         })
         .catch(() => {
           document.getElementById('tableContainer').innerHTML =
@@ -351,7 +320,6 @@
       renderTable(data);
     }
 
-    // ── KPI cards ──────────────────────────────────────────────────────────────
     function renderKPIs(data) {
       const compras = data.filter(t => t.action === 'compra');
       const vendas  = data.filter(t => t.action === 'venda');
@@ -362,22 +330,22 @@
       document.getElementById('kpiTickers').textContent = tickers;
     }
 
-    // ── Activity chart ─────────────────────────────────────────────────────────
     function renderActivityChart(data) {
-      // Group by year-month
       const months = {};
       data.forEach(t => {
         const d = new Date(t.date_iso);
+        if (isNaN(d.getTime())) return;
         const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
         if (!months[key]) months[key] = {compra: 0, venda: 0};
-        months[key][t.action] += t.total;
+        if (t.action === 'compra' || t.action === 'venda') {
+          months[key][t.action] += t.total;
+        }
       });
 
-      const labels = Object.keys(months).sort();
+      const labels  = Object.keys(months).sort();
       const buyVol  = labels.map(k => months[k].compra || 0);
       const sellVol = labels.map(k => months[k].venda  || 0);
 
-      // Friendly month labels
       const fmtLabel = k => {
         const [y, m] = k.split('-');
         return new Date(+y, +m - 1).toLocaleDateString('pt-PT', {month: 'short', year: '2-digit'});
@@ -385,14 +353,19 @@
 
       if (actChart) { actChart.destroy(); actChart = null; }
 
+      const canvas = document.getElementById('activityChart');
+      const emptyEl = document.getElementById('activityEmpty');
+
       if (!labels.length) {
-        document.querySelector('.chart-wrap').innerHTML =
-          '<div class="empty" style="padding:60px">Sem atividade.</div>';
+        canvas.style.display = 'none';
+        emptyEl.style.display = 'block';
         return;
       }
 
-      actChart = new Chart(
-        document.getElementById('activityChart').getContext('2d'), {
+      emptyEl.style.display = 'none';
+      canvas.style.display = 'block';
+
+      actChart = new Chart(canvas.getContext('2d'), {
         type: 'bar',
         data: {
           labels: labels.map(fmtLabel),
@@ -418,9 +391,7 @@
           maintainAspectRatio: false,
           plugins: {
             legend: {position: 'top', labels: {font: {size: 12}, padding: 10}},
-            tooltip: {
-              callbacks: {label: ctx => ' ' + fmt(ctx.parsed.y)}
-            }
+            tooltip: { callbacks: {label: ctx => ' ' + fmt(ctx.parsed.y)} }
           },
           scales: {
             y: {
@@ -433,7 +404,6 @@
       });
     }
 
-    // ── By-ticker summary ──────────────────────────────────────────────────────
     function renderTickerSummary(data) {
       const byTicker = {};
       data.forEach(t => {
@@ -455,7 +425,7 @@
         const saldo = v.sell - v.buy;
         const cls   = saldo >= 0 ? 'pos' : 'neg';
         return `<tr>
-          <td><span class="sym-tag">${sym}</span></td>
+          <td><span class="sym-tag">${escapeHtml(sym)}</span></td>
           <td class="pos">${fmt(v.buy)}</td>
           <td class="neg">${fmt(v.sell)}</td>
           <td class="${cls}">${fmtSigned(saldo)}</td>
@@ -474,32 +444,34 @@
         </table>`;
     }
 
-    // ── Transactions table ─────────────────────────────────────────────────────
     function renderTable(data) {
       document.getElementById('txCount').textContent =
         data.length ? `(${data.length} resultado${data.length !== 1 ? 's' : ''})` : '';
 
       if (!data.length) {
         document.getElementById('tableContainer').innerHTML =
-          '<div class="empty">Sem transações com os filtros seleccionados.</div>';
+          '<div class="empty">Sem transações com os filtros selecionados.</div>';
         return;
       }
 
-      const rows = data.map(t => `
+      const rows = data.map(t => {
+        const safeAction = t.action === 'compra' ? 'compra' : 'venda';
+        return `
         <tr>
-          <td style="color:#95a5a6;font-size:12px">${t.date}</td>
-          <td><strong>${t.symbol}</strong></td>
-          <td><span class="badge ${t.action}">${t.action === 'compra' ? '↑ COMPRA' : '↓ VENDA'}</span></td>
+          <td style="color:#95a5a6;font-size:12px">${escapeHtml(t.date)}</td>
+          <td><strong>${escapeHtml(t.symbol)}</strong></td>
+          <td><span class="badge ${safeAction}">${safeAction === 'compra' ? '↑ COMPRA' : '↓ VENDA'}</span></td>
           <td>${parseFloat(t.quantity).toLocaleString('pt-PT', {maximumFractionDigits: 6})}</td>
           <td>${fmt(t.price)}</td>
           <td><strong>${fmt(t.total)}</strong></td>
           <td>
-            <button class="btn-del" onclick="deleteTx(${t.id})" title="Apagar">🗑️</button>
+            <button class="btn-del" onclick="deleteTx(${Number(t.id)})" title="Apagar">🗑️</button>
           </td>
-        </tr>`).join('');
+        </tr>`;
+      }).join('');
 
       document.getElementById('tableContainer').innerHTML = `
-        <table>
+        <table style="min-width:580px">
           <thead>
             <tr>
               <th>Data</th><th>Ticker</th><th>Tipo</th>
@@ -510,7 +482,6 @@
         </table>`;
     }
 
-    // ── Filters ────────────────────────────────────────────────────────────────
     function applyFilter() {
       const ticker   = document.getElementById('fTicker').value.trim().toUpperCase();
       const type     = document.getElementById('fType').value;
@@ -523,13 +494,14 @@
       if (dateFrom) filtered = filtered.filter(t => t.date_iso >= dateFrom);
       if (dateTo)   filtered = filtered.filter(t => t.date_iso.slice(0,10) <= dateTo);
 
-      // Update export link
       const params = new URLSearchParams();
       if (ticker) params.set('symbol', ticker);
       document.getElementById('exportBtn').href =
         '/export/transactions' + (params.toString() ? '?' + params : '');
 
       renderKPIs(filtered);
+      renderActivityChart(filtered);
+      renderTickerSummary(filtered);
       renderTable(filtered);
     }
 
@@ -542,21 +514,18 @@
       renderAll(allTx);
     }
 
-    // ── Delete ─────────────────────────────────────────────────────────────────
     function deleteTx(id) {
       if (!confirm('Apagar esta transação?')) return;
-      fetch(`/api/transactions/${id}`, {method: 'DELETE'})
+      apiFetch(`/api/transactions/${id}`, {method: 'DELETE'})
         .then(r => r.json())
         .then(() => loadTransactions())
         .catch(() => alert('Erro ao apagar transação.'));
     }
 
-    // ── Modal ──────────────────────────────────────────────────────────────────
     function openModal() {
-      // Default date/time to now
       const now = new Date();
       now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
-      document.getElementById('mDate').value = now.toISOString().slice(0, 16);
+      document.getElementById('mDate').value   = now.toISOString().slice(0, 16);
       document.getElementById('mTicker').value = '';
       document.getElementById('mQty').value    = '';
       document.getElementById('mPrice').value  = '';
@@ -576,11 +545,11 @@
       const price  = parseFloat(document.getElementById('mPrice').value);
       const date   = document.getElementById('mDate').value;
 
-      if (!symbol)                          { alert('Introduz o ticker.');    return; }
-      if (isNaN(qty)   || qty   <= 0)       { alert('Quantidade inválida.');   return; }
-      if (isNaN(price) || price <= 0)       { alert('Preço inválido.');        return; }
+      if (!symbol)                    { alert('Introduz o ticker.');  return; }
+      if (isNaN(qty) || qty <= 0)     { alert('Quantidade inválida.'); return; }
+      if (isNaN(price) || price <= 0) { alert('Preço inválido.');      return; }
 
-      fetch('/api/add_transaction', {
+      apiFetch('/api/add_transaction', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({symbol, action: type, quantity: qty, price, date})
@@ -594,11 +563,8 @@
       .catch(() => alert('Erro ao registar transação.'));
     }
 
-    // ── Init ───────────────────────────────────────────────────────────────────
     document.addEventListener('DOMContentLoaded', () => {
       loadTransactions();
-
-      // Enter key shortcuts
       document.getElementById('fTicker').addEventListener('keydown', e => {
         if (e.key === 'Enter') applyFilter();
       });

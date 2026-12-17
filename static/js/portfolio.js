@@ -1,11 +1,36 @@
 // ── State ────────────────────────────────────────────────────────────────────
-let _sellRow = null; // row being sold
+let _sellRow = null;
+let _editRow = null;
 
 // ── Formatters ───────────────────────────────────────────────────────────────
 function fmtMoney(v) {
     return '$' + Math.abs(v).toLocaleString('pt-PT', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
 function sign(v) { return v >= 0 ? '+' : '-'; }
+
+// ── Build table row HTML ─────────────────────────────────────────────────────
+function buildRowHtml(symbol, quantity, purchasePrice, currentPriceHtml, totalPurchase) {
+    const safeSym = escapeHtml(symbol);
+    const encSym  = encodeURIComponent(symbol);
+    return `
+        <td class="sym-cell" data-label="Ticker">
+          <a class="sym-link" href="/stock_analysis?symbol=${encSym}" title="Ver análise de ${safeSym}">${safeSym}</a>
+        </td>
+        <td data-label="Qtd.">${quantity}</td>
+        <td data-label="P. Médio ($)">${purchasePrice.toFixed(2)}</td>
+        <td data-label="P. Atual ($)">${currentPriceHtml}</td>
+        <td data-label="Investido ($)">${totalPurchase.toFixed(2)}</td>
+        <td data-label="Ganho/Perda ($)">—</td>
+        <td data-label="G/P (%)">—</td>
+        <td data-label="% Port.">—</td>
+        <td data-label="Ações">
+          <div class="row-actions">
+            <button class="btn-edit-row" onclick="openEditModal(this)" title="Editar posição">✏️</button>
+            <button class="btn-sell-row" onclick="openSellModal(this)">Vender</button>
+            <button class="btn-del-row"  onclick="removeStock(this)" title="Remover">🗑️</button>
+          </div>
+        </td>`;
+}
 
 // ── Summary KPI cards ─────────────────────────────────────────────────────────
 function updateSummaryCards() {
@@ -17,7 +42,7 @@ function updateSummaryCards() {
         const currentPrice = parseFloat(row.cells[3].textContent);
         const invested     = parseFloat(row.cells[4].textContent) || 0;
         totalInvested += invested;
-        if (!isNaN(currentPrice)) totalCurrent += qty * currentPrice;
+        totalCurrent  += !isNaN(currentPrice) ? (qty * currentPrice) : invested;
     });
 
     const pl  = totalCurrent - totalInvested;
@@ -37,7 +62,12 @@ function updateSummaryCards() {
 
 // ── Portfolio percentages (P/L + % Port.) ────────────────────────────────────
 function updatePortfolioPercentages() {
-    const rows = Array.from(document.querySelectorAll('#portfolioBody tr[data-id]'));
+    const tbody = document.getElementById('portfolioBody');
+    const rows  = Array.from(tbody.querySelectorAll('tr[data-id]'));
+
+    if (!rows.length && !tbody.querySelector('.loading-cell')) {
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-cell">Portfólio vazio. Clica em "+ Adicionar Ação" para começar.</td></tr>';
+    }
 
     const totalInvestment = rows.reduce((acc, row) => {
         return acc + (parseFloat(row.cells[4].textContent) || 0);
@@ -71,9 +101,8 @@ function updatePortfolioPercentages() {
 function openModal(id)  { document.getElementById(id).style.display = 'flex'; }
 function closeModal(id) { document.getElementById(id).style.display = 'none'; }
 
-// ── Add Stock modal ───────────────────────────────────────────────────────────
+// ── Init listeners ────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
-    // Open modal
     document.getElementById('btnAddStock').addEventListener('click', () => {
         document.getElementById('mSym').value   = '';
         document.getElementById('mQty').value   = '';
@@ -83,7 +112,6 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('mSym').focus();
     });
 
-    // Ticker → fetch current price on Enter, move to qty
     document.getElementById('mSym').addEventListener('keydown', async e => {
         if (e.key !== 'Enter') return;
         const sym = document.getElementById('mSym').value.trim().toUpperCase();
@@ -92,7 +120,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const hint = document.getElementById('mPriceHint');
         hint.textContent = 'A obter preço atual...';
         try {
-            const r = await fetch('/get_price', {
+            const r = await apiFetch('/get_price', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({symbol: sym})
@@ -118,7 +146,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.key === 'Enter') confirmAddStock();
     });
 
-    // Sell modal key nav
     document.getElementById('sQty').addEventListener('keydown', e => {
         if (e.key === 'Enter') document.getElementById('sPrice').focus();
     });
@@ -126,117 +153,171 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.key === 'Enter') confirmSell();
     });
 
-    // Close modals on overlay click
-    document.getElementById('modalAdd').addEventListener('click', e => {
-        if (e.target === e.currentTarget) closeModal('modalAdd');
+    document.getElementById('eQty').addEventListener('keydown', e => {
+        if (e.key === 'Enter') document.getElementById('ePrice').focus();
     });
-    document.getElementById('modalSell').addEventListener('click', e => {
-        if (e.target === e.currentTarget) closeModal('modalSell');
+    document.getElementById('ePrice').addEventListener('keydown', e => {
+        if (e.key === 'Enter') confirmEditStock();
+    });
+
+    ['modalAdd', 'modalSell', 'modalEdit'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', e => { if (e.target === e.currentTarget) closeModal(id); });
     });
 
     loadPortfolio();
     checkPriceAlerts();
 });
 
+// ── Add Stock ─────────────────────────────────────────────────────────────────
 async function confirmAddStock() {
-    const symbol       = document.getElementById('mSym').value.trim().toUpperCase();
-    const quantity     = parseFloat(document.getElementById('mQty').value);
+    const symbol        = document.getElementById('mSym').value.trim().toUpperCase();
+    const quantity      = parseFloat(document.getElementById('mQty').value);
     const purchasePrice = parseFloat(document.getElementById('mPrice').value);
 
-    if (!symbol)                             { alert('Introduz o ticker.');       return; }
-    if (isNaN(quantity) || quantity <= 0)    { alert('Quantidade inválida.');      return; }
-    if (isNaN(purchasePrice) || purchasePrice <= 0) { alert('Preço inválido.'); return; }
+    if (!symbol)                                   { alert('Introduz o ticker.');  return; }
+    if (isNaN(quantity) || quantity <= 0)          { alert('Quantidade inválida.'); return; }
+    if (isNaN(purchasePrice) || purchasePrice <= 0){ alert('Preço inválido.');      return; }
 
-    // Fetch current price for display (best-effort)
     let currentPrice = purchasePrice;
     try {
-        const r = await fetch('/get_price', {
+        const r = await apiFetch('/get_price', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({symbol})
         });
         const d = await r.json();
         if (d.price) currentPrice = parseFloat(d.price);
-    } catch { /* use purchase price as fallback */ }
+    } catch { /* fallback para preço de compra */ }
 
     const tbody = document.getElementById('portfolioBody');
+    const emptyRow = tbody.querySelector('.empty-cell');
+    if (emptyRow) emptyRow.closest('tr').remove();
+
     const existingRow = Array.from(tbody.querySelectorAll('tr[data-id]'))
-        .find(r => r.cells[0].textContent.trim() === symbol);
+        .find(r => (r.getAttribute('data-symbol') || r.cells[0].textContent.trim()) === symbol);
 
     if (existingRow) {
-        // Update existing position
         const existingQty   = parseFloat(existingRow.cells[1].textContent);
         const existingTotal = parseFloat(existingRow.cells[4].textContent);
-        const newQty        = existingQty + quantity;
+        const newQty        = +(existingQty + quantity).toFixed(8);
         const newTotal      = existingTotal + (quantity * purchasePrice);
         const newAvgPrice   = newTotal / newQty;
 
-        existingRow.cells[1].textContent = newQty;
-        existingRow.cells[2].textContent = newAvgPrice.toFixed(2);
-        existingRow.cells[3].textContent = currentPrice.toFixed(2);
-        existingRow.cells[4].textContent = newTotal.toFixed(2);
-
-        // Update DB (no duplicate)
         const stockId = existingRow.getAttribute('data-id');
-        fetch(`/update_stock/${stockId}`, {
-            method: 'PUT',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({quantity: newQty, purchase_price: newAvgPrice})
-        }).catch(err => console.error('Erro ao atualizar:', err));
+        try {
+            const res = await apiFetch(`/update_stock/${stockId}`, {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({quantity: newQty, purchase_price: newAvgPrice})
+            });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Erro ao atualizar posição.'); return; }
 
-        registerTransaction(symbol, 'compra', quantity, purchasePrice);
+            existingRow.cells[1].textContent = newQty;
+            existingRow.cells[2].textContent = newAvgPrice.toFixed(2);
+            existingRow.cells[3].textContent = currentPrice.toFixed(2);
+            existingRow.cells[4].textContent = newTotal.toFixed(2);
+            await registerTransaction(symbol, 'compra', quantity, purchasePrice);
+        } catch {
+            alert('Erro de rede ao atualizar posição.');
+            return;
+        }
     } else {
-        // New position
-        const row = tbody.insertRow();
-        const totalPurchase = purchasePrice * quantity;
-        row.setAttribute('data-id', 'pending');
-        row.innerHTML = `
-            <td class="sym-cell">${symbol}</td>
-            <td>${quantity}</td>
-            <td>${purchasePrice.toFixed(2)}</td>
-            <td>${currentPrice.toFixed(2)}</td>
-            <td>${totalPurchase.toFixed(2)}</td>
-            <td>—</td>
-            <td>—</td>
-            <td>—</td>
-            <td>
-              <div class="row-actions">
-                <button class="btn-sell-row" onclick="openSellModal(this)">Vender</button>
-                <button class="btn-del-row"  onclick="removeStock(this)">🗑️</button>
-              </div>
-            </td>`;
+        try {
+            const res = await apiFetch('/add_stock', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({symbol, quantity, purchase_price: purchasePrice})
+            });
+            const data = await res.json();
+            if (!res.ok || data.error) { alert(data.error || 'Erro ao adicionar ação.'); return; }
 
-        saveStock(symbol, quantity, purchasePrice, row);
+            const row = tbody.insertRow();
+            const totalPurchase = purchasePrice * quantity;
+            row.setAttribute('data-id', String(data.id));
+            row.setAttribute('data-symbol', symbol);
+            row.innerHTML = buildRowHtml(symbol, quantity, purchasePrice, currentPrice.toFixed(2), totalPurchase);
+            await registerTransaction(symbol, 'compra', quantity, purchasePrice);
+        } catch {
+            alert('Erro de rede ao adicionar ação.');
+            return;
+        }
     }
 
     updatePortfolioPercentages();
     closeModal('modalAdd');
 }
 
-// ── Sell modal ────────────────────────────────────────────────────────────────
+// ── Edit Position modal ───────────────────────────────────────────────────────
+function openEditModal(btn) {
+    _editRow = btn.closest('tr');
+    const symbol   = _editRow.getAttribute('data-symbol') || _editRow.cells[0].textContent.trim();
+    const qty      = parseFloat(_editRow.cells[1].textContent);
+    const avgPrice = parseFloat(_editRow.cells[2].textContent);
+
+    document.getElementById('editSymLabel').textContent = symbol;
+    document.getElementById('eQty').value   = qty;
+    document.getElementById('ePrice').value = avgPrice.toFixed(2);
+    openModal('modalEdit');
+    document.getElementById('eQty').focus();
+}
+
+async function confirmEditStock() {
+    if (!_editRow) return;
+    const stockId = _editRow.getAttribute('data-id');
+    const newQty  = parseFloat(document.getElementById('eQty').value);
+    const newAvg  = parseFloat(document.getElementById('ePrice').value);
+
+    if (isNaN(newQty) || newQty <= 0) { alert('Quantidade inválida.'); return; }
+    if (isNaN(newAvg) || newAvg <= 0) { alert('Preço médio inválido.'); return; }
+
+    try {
+        const res = await apiFetch(`/update_stock/${stockId}`, {
+            method: 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({quantity: newQty, purchase_price: newAvg})
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) { alert(data.error || 'Erro ao atualizar.'); return; }
+
+        _editRow.cells[1].textContent = newQty;
+        _editRow.cells[2].textContent = newAvg.toFixed(2);
+        _editRow.cells[4].textContent = (newQty * newAvg).toFixed(2);
+        updatePortfolioPercentages();
+        closeModal('modalEdit');
+        _editRow = null;
+    } catch {
+        alert('Erro de rede ao guardar alterações.');
+    }
+}
+
+// ── Sell modal (persiste venda parcial e venda total na BD) ──────────────────
 function openSellModal(btn) {
     _sellRow = btn.closest('tr');
-    const symbol       = _sellRow.cells[0].textContent.trim();
+    const symbol       = _sellRow.getAttribute('data-symbol') || _sellRow.cells[0].textContent.trim();
     const maxQty       = parseFloat(_sellRow.cells[1].textContent);
-    const currentPrice = _sellRow.cells[3].textContent;
+    const currentPrice = _sellRow.cells[3].textContent.trim();
 
     document.getElementById('sellSymLabel').textContent = symbol;
     document.getElementById('sQty').value   = '';
-    document.getElementById('sPrice').value = currentPrice !== '—' ? currentPrice : '';
+    document.getElementById('sPrice').value = (currentPrice && currentPrice !== '—') ? currentPrice : '';
     document.getElementById('sMaxHint').textContent = `Máximo disponível: ${maxQty}`;
-    document.getElementById('sCurHint').textContent  =
-        currentPrice !== '—' ? `Preço atual de mercado: $${currentPrice}` : '';
+    document.getElementById('sCurHint').textContent =
+        (currentPrice && currentPrice !== '—') ? `Preço atual de mercado: $${currentPrice}` : '';
 
     openModal('modalSell');
     document.getElementById('sQty').focus();
 }
 
-function confirmSell() {
+async function confirmSell() {
     if (!_sellRow) return;
 
-    const symbol     = _sellRow.cells[0].textContent.trim();
-    const currentQty = parseFloat(_sellRow.cells[1].textContent);
-    const avgPrice   = parseFloat(_sellRow.cells[2].textContent);
+    const row        = _sellRow;
+    const stockId    = row.getAttribute('data-id');
+    const symbol     = row.getAttribute('data-symbol') || row.cells[0].textContent.trim();
+    const currentQty = parseFloat(row.cells[1].textContent);
+    const avgPrice   = parseFloat(row.cells[2].textContent);
     const sellQty    = parseFloat(document.getElementById('sQty').value);
     const sellPrice  = parseFloat(document.getElementById('sPrice').value);
 
@@ -250,73 +331,71 @@ function confirmSell() {
     const newQty   = +(currentQty - sellQty).toFixed(8);
     const newTotal = newQty * avgPrice;
 
-    if (newQty === 0) {
-        removeStock(_sellRow.querySelector('.btn-del-row'));
-    } else {
-        _sellRow.cells[1].textContent = newQty;
-        _sellRow.cells[4].textContent = newTotal.toFixed(2);
-        updatePortfolioPercentages();
-    }
+    try {
+        if (newQty <= 0) {
+            const res = await apiFetch(`/remove_stock/${stockId}`, {method: 'DELETE'});
+            const d   = await res.json();
+            if (!res.ok || d.error) { alert(d.error || 'Erro ao fechar posição.'); return; }
+            row.remove();
+        } else {
+            const res = await apiFetch(`/update_stock/${stockId}`, {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({quantity: newQty, purchase_price: avgPrice})
+            });
+            const d = await res.json();
+            if (!res.ok || d.error) { alert(d.error || 'Erro ao atualizar posição.'); return; }
+            row.cells[1].textContent = newQty;
+            row.cells[4].textContent = newTotal.toFixed(2);
+        }
 
-    registerTransaction(symbol, 'venda', sellQty, sellPrice);
-    closeModal('modalSell');
-    _sellRow = null;
+        await registerTransaction(symbol, 'venda', sellQty, sellPrice);
+        updatePortfolioPercentages();
+        closeModal('modalSell');
+        _sellRow = null;
+    } catch {
+        alert('Erro de rede ao registar a venda.');
+    }
 }
 
 // ── Remove stock ──────────────────────────────────────────────────────────────
-function removeStock(button) {
+async function removeStock(button) {
     const row     = button.closest('tr');
     const stockId = row.getAttribute('data-id');
 
-    if (!stockId || stockId === 'pending') {
-        row.remove();
-        updatePortfolioPercentages();
-        return;
-    }
-
     if (!confirm('Remover esta ação do portfólio?')) return;
 
-    fetch(`/remove_stock/${stockId}`, {method: 'DELETE'})
-        .then(r => r.json())
-        .then(d => {
-            if (d.message) { row.remove(); updatePortfolioPercentages(); }
-            else alert('Erro ao remover a ação.');
-        })
-        .catch(() => alert('Erro ao remover a ação.'));
-}
-
-// ── Save to DB ────────────────────────────────────────────────────────────────
-function saveStock(symbol, quantity, purchasePrice, row) {
-    fetch('/add_stock', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({symbol, quantity, purchase_price: purchasePrice})
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.id && row) row.setAttribute('data-id', String(data.id));
-    })
-    .catch(err => console.error('Erro ao guardar:', err));
-
-    registerTransaction(symbol, 'compra', quantity, purchasePrice);
+    try {
+        const res = await apiFetch(`/remove_stock/${stockId}`, {method: 'DELETE'});
+        const d   = await res.json();
+        if (res.ok && d.message) {
+            row.remove();
+            updatePortfolioPercentages();
+        } else {
+            alert(d.error || 'Erro ao remover a ação.');
+        }
+    } catch {
+        alert('Erro ao remover a ação.');
+    }
 }
 
 // ── Register transaction ──────────────────────────────────────────────────────
-function registerTransaction(symbol, action, quantity, price) {
-    fetch('/api/add_transaction', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({symbol, action, quantity, price})
-    })
-    .then(r => r.json())
-    .then(d => console.log(d.message))
-    .catch(err => console.error('Erro ao registar transação:', err));
+async function registerTransaction(symbol, action, quantity, price) {
+    try {
+        await apiFetch('/api/add_transaction', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({symbol, action, quantity, price})
+        });
+    } catch (err) {
+        console.error('Erro ao registar transação:', err);
+    }
 }
 
 // ── Fetch current price ───────────────────────────────────────────────────────
 async function getCurrentPrice(symbol) {
     try {
-        const r = await fetch('/get_price', {
+        const r = await apiFetch('/get_price', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({symbol})
@@ -328,46 +407,45 @@ async function getCurrentPrice(symbol) {
     }
 }
 
+// ── Refresh live prices without reloading ────────────────────────────────────
+async function refreshPortfolioPrices() {
+    const rows = Array.from(document.querySelectorAll('#portfolioBody tr[data-id]'));
+    if (!rows.length) return;
+    rows.forEach(row => { row.cells[3].innerHTML = '<span class="spinner-sm"></span>'; });
+    await Promise.all(rows.map(async row => {
+        const sym = row.getAttribute('data-symbol') || row.cells[0].textContent.trim();
+        const price = await getCurrentPrice(sym);
+        row.cells[3].textContent = price != null ? price.toFixed(2) : '—';
+    }));
+    updatePortfolioPercentages();
+}
+
 // ── Load portfolio from DB ────────────────────────────────────────────────────
 async function loadPortfolio() {
     const tbody = document.getElementById('portfolioBody');
     tbody.innerHTML = '<tr><td colspan="9" class="loading-cell"><span class="spinner-sm"></span>A carregar portfólio...</td></tr>';
 
     try {
-        const r    = await fetch('/get_portfolio');
+        const r    = await apiFetch('/get_portfolio');
         const data = await r.json();
         tbody.innerHTML = '';
 
         if (!data.length) {
             tbody.innerHTML = '<tr><td colspan="9" class="empty-cell">Portfólio vazio. Clica em "+ Adicionar Ação" para começar.</td></tr>';
             updateSummaryCards();
+            updateChartFromTable();
             return;
         }
 
-        // Insert rows with spinner for current price
         for (const stock of data) {
             const sym   = stock.symbol.toUpperCase();
             const total = stock.quantity * stock.purchase_price;
             const row   = tbody.insertRow();
-            row.setAttribute('data-id', stock.id);
-            row.innerHTML = `
-                <td class="sym-cell">${sym}</td>
-                <td>${stock.quantity}</td>
-                <td>${stock.purchase_price.toFixed(2)}</td>
-                <td><span class="spinner-sm"></span></td>
-                <td>${total.toFixed(2)}</td>
-                <td>—</td>
-                <td>—</td>
-                <td>—</td>
-                <td>
-                  <div class="row-actions">
-                    <button class="btn-sell-row" onclick="openSellModal(this)">Vender</button>
-                    <button class="btn-del-row"  onclick="removeStock(this)">🗑️</button>
-                  </div>
-                </td>`;
+            row.setAttribute('data-id', String(stock.id));
+            row.setAttribute('data-symbol', sym);
+            row.innerHTML = buildRowHtml(sym, stock.quantity, stock.purchase_price, '<span class="spinner-sm"></span>', total);
         }
 
-        // Fetch all prices in parallel
         await Promise.all(data.map(async stock => {
             const price = await getCurrentPrice(stock.symbol);
             const row   = tbody.querySelector(`tr[data-id="${stock.id}"]`);
@@ -377,7 +455,7 @@ async function loadPortfolio() {
 
         updatePortfolioPercentages();
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="9" class="empty-cell" style="color:#e74c3c">Erro ao carregar portfólio: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" class="empty-cell" style="color:#e74c3c">Erro ao carregar portfólio: ${escapeHtml(err.message)}</td></tr>`;
     }
 }
 
@@ -385,20 +463,18 @@ async function loadPortfolio() {
 function checkPriceAlerts() {
     const banner = document.getElementById('alertBanner');
     if (!banner) return;
-    fetch('/api/alerts/check')
+    apiFetch('/api/alerts/check')
         .then(r => r.json())
         .then(triggered => {
-            if (!triggered.length) return;
+            if (!Array.isArray(triggered) || !triggered.length) return;
             const fmt = v => '$' + parseFloat(v).toLocaleString('pt-PT', {
                 minimumFractionDigits: 2, maximumFractionDigits: 2
             });
             const items = triggered.map(a =>
-                `<li>${a.symbol}: ${fmt(a.current_price)} ${a.direction === 'above' ? 'subiu acima' : 'desceu abaixo'} de ${fmt(a.target_price)}</li>`
+                `<li>${escapeHtml(a.symbol)}: ${fmt(a.current_price)} ${a.direction === 'above' ? 'subiu acima' : 'desceu abaixo'} de ${fmt(a.target_price)}</li>`
             ).join('');
             banner.innerHTML = `Alertas Disparados! <a href="/alerts" style="color:#fff;text-decoration:underline">Ver todos</a><ul>${items}</ul>`;
             banner.style.display = 'block';
         })
         .catch(() => {});
 }
-
-console.log('Portfolio script loaded.');

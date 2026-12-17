@@ -3,23 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Gráfico Histórico</title>
+    <title>Gráfico Histórico — PortfolioManager</title>
+    {% include '_head_meta.html' %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
-      .container { width: 92%; max-width: 1200px; margin: 30px auto; }
-      h1 { text-align: center; color: #2c3e50; margin-bottom: 24px; }
+      .container { width: 92%; max-width: 1200px; margin: 24px auto 40px; }
+      h1 { text-align: center; color: #2c3e50; margin-bottom: 22px; }
 
-      /* Barra de pesquisa */
       .search-bar {
         display: flex; gap: 10px; align-items: center;
         background: #fff; border-radius: 12px;
         padding: 18px 24px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
-        margin-bottom: 22px; flex-wrap: wrap;
+        margin-bottom: 20px; flex-wrap: wrap;
       }
       .search-bar input {
         padding: 10px 16px; border: 1.5px solid #ddd; border-radius: 8px;
-        font-size: 15px; width: 160px; text-transform: uppercase;
+        font-size: 15px; width: 180px; text-transform: uppercase;
         background: #fafafa;
       }
       .search-bar input:focus { outline: none; border-color: #3498db; background: #fff; }
@@ -30,13 +30,12 @@
       }
       .btn-search:hover { background: #2980b9; }
 
-      /* Info card */
       #infoCard {
         display: none;
         background: #fff; border-radius: 12px;
         padding: 18px 24px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
         margin-bottom: 18px;
-        align-items: center; gap: 24px; flex-wrap: wrap;
+        align-items: center; gap: 20px; flex-wrap: wrap;
       }
       .info-name   { font-size: 20px; font-weight: 700; color: #2c3e50; }
       .info-symbol { font-size: 13px; color: #95a5a6; margin-top: 2px; }
@@ -46,7 +45,6 @@
       .info-chg.neg { color: #e74c3c; }
       .info-sep    { flex: 1; }
 
-      /* Stats strip */
       .stats-strip {
         display: flex; gap: 0; flex-wrap: wrap;
         background: #fff; border-radius: 12px;
@@ -54,7 +52,7 @@
         margin-bottom: 18px; overflow: hidden;
       }
       .stat-item {
-        flex: 1; min-width: 130px; padding: 14px 20px;
+        flex: 1; min-width: 140px; padding: 14px 18px;
         border-right: 1px solid #f0f0f0;
       }
       .stat-item:last-child { border-right: none; }
@@ -65,8 +63,7 @@
       }
       .stat-bar-fill { height: 100%; background: #3498db; border-radius: 2px; }
 
-      /* Quick links in info card */
-      .info-links { display: flex; gap: 8px; margin-top: 8px; }
+      .info-links { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
       .info-link {
         padding: 5px 12px; border-radius: 6px; font-size: 12px;
         font-weight: 600; text-decoration: none; border: 1.5px solid;
@@ -77,26 +74,23 @@
       .info-link.dcf      { color: #27ae60; border-color: #27ae60; }
       .info-link.dcf:hover { background: #27ae60; color: #fff; }
 
-      /* Período */
       .period-bar {
         display: flex; gap: 6px; flex-wrap: wrap;
         background: #fff; border-radius: 10px;
         padding: 12px 18px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
         margin-bottom: 18px; align-items: center;
       }
-      .period-label { font-size: 12px; color: #95a5a6; text-transform: uppercase;
-        font-weight: 700; margin-right: 6px; }
+      .period-label { font-size: 12px; color: #95a5a6; text-transform: uppercase; font-weight: 700; margin-right: 6px; }
       .btn-period {
-        padding: 6px 16px; border: 1.5px solid #ddd; border-radius: 20px;
+        padding: 6px 14px; border: 1.5px solid #ddd; border-radius: 20px;
         background: #fff; font-size: 13px; font-weight: 600;
         cursor: pointer; color: #5d6d7e; width: auto; transition: all .15s;
       }
       .btn-period:hover  { border-color: #3498db; color: #3498db; background: #eaf4fb; }
       .btn-period.active { background: #3498db; color: #fff; border-color: #3498db; }
 
-      /* Toggles MA */
       .toggle-row {
-        display: flex; gap: 14px; align-items: center;
+        display: flex; gap: 10px; align-items: center;
         margin-left: auto; flex-wrap: wrap;
       }
       .toggle-btn {
@@ -106,13 +100,13 @@
         background: #fff; color: #5d6d7e; width: auto; transition: all .15s;
       }
       .toggle-btn.on { color: #fff; }
+      .toggle-btn.on .dot { background: #fff; }
       .toggle-btn.on.ma50  { background: #e67e22; border-color: #e67e22; }
       .toggle-btn.on.ma200 { background: #8e44ad; border-color: #8e44ad; }
       .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
       .dot.ma50  { background: #e67e22; }
       .dot.ma200 { background: #8e44ad; }
 
-      /* Gráficos */
       .chart-card {
         background: #fff; border-radius: 12px;
         padding: 20px 24px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
@@ -121,7 +115,6 @@
       #priceChart { height: 380px !important; }
       #volChart   { height: 120px !important; }
 
-      /* Loading / error */
       #loading { display:none; text-align:center; padding:60px; color:#7f8c8d; font-size:15px; }
       .spinner {
         display:inline-block; width:28px; height:28px;
@@ -134,30 +127,16 @@
     </style>
   </head>
   <body>
-    <nav class="main-nav">
-      <ul>
-        <li><a href="{{ url_for('index') }}">Home</a></li>
-        <li><a href="{{ url_for('portfolio') }}">Portfolio</a></li>
-        <li><a href="{{ url_for('stock_analysis') }}">Stock Analysis</a></li>
-        <li><a href="{{ url_for('dcf') }}">Valor Intrínseco</a></li>
-        <li><a href="{{ url_for('transactions') }}">Histórico</a></li>
-        <li><a href="{{ url_for('alerts') }}">Alertas</a></li>
-        <li><a href="{{ url_for('comparator') }}">Comparador</a></li>
-        <li><a href="{{ url_for('chart_page') }}">Gráfico</a></li>
-        <li><a href="{{ url_for('watchlist') }}">Watchlist</a></li>
-      </ul>
-    </nav>
+    {% include '_nav.html' %}
 
     <div class="container">
       <h1>Gráfico Histórico</h1>
 
-      <!-- Pesquisa -->
       <div class="search-bar">
-        <input id="symInput" placeholder="Ticker (ex: AAPL)" maxlength="12" />
+        <input id="symInput" placeholder="Ticker (ex: AAPL)" maxlength="15" />
         <button class="btn-search" onclick="load()">Ver Gráfico</button>
       </div>
 
-      <!-- Info do ativo -->
       <div id="infoCard">
         <div>
           <div class="info-name"   id="infoName"></div>
@@ -174,19 +153,18 @@
         </div>
       </div>
 
-      <!-- Stats strip -->
       <div class="stats-strip" id="statsStrip" style="display:none">
         <div class="stat-item">
-          <div class="stat-label">Mín. 52 Sem.</div>
+          <div class="stat-label" id="statLowLabel">Mín. 52 Sem.</div>
           <div class="stat-value" id="stat52L">—</div>
         </div>
         <div class="stat-item">
-          <div class="stat-label">Preço / 52S</div>
+          <div class="stat-label">Posição no Intervalo</div>
           <div class="stat-value" id="stat52Pct">—</div>
           <div class="stat-bar"><div class="stat-bar-fill" id="stat52Bar" style="width:50%"></div></div>
         </div>
         <div class="stat-item">
-          <div class="stat-label">Máx. 52 Sem.</div>
+          <div class="stat-label" id="statHighLabel">Máx. 52 Sem.</div>
           <div class="stat-value" id="stat52H">—</div>
         </div>
         <div class="stat-item">
@@ -199,7 +177,6 @@
         </div>
       </div>
 
-      <!-- Período + toggles MA -->
       <div class="period-bar" id="periodBar" style="display:none">
         <span class="period-label">Período:</span>
         <button class="btn-period" data-p="1w"  onclick="setPeriod(this)">1S</button>
@@ -222,12 +199,10 @@
       <div id="loading"><span class="spinner"></span>A carregar dados...</div>
       <div id="errorMsg"></div>
 
-      <!-- Gráfico de preço -->
       <div class="chart-card" id="priceCard" style="display:none">
         <canvas id="priceChart"></canvas>
       </div>
 
-      <!-- Gráfico de volume -->
       <div class="chart-card" id="volCard" style="display:none">
         <canvas id="volChart"></canvas>
       </div>
@@ -238,6 +213,7 @@
       let currentPeriod = '1y';
       let showMA50  = true;
       let showMA200 = true;
+      let lastData  = null;
       let priceChartInst = null;
       let volChartInst   = null;
 
@@ -248,24 +224,26 @@
         currentSymbol = sym;
         currentPeriod = per;
 
-        document.getElementById('loading').style.display = 'block';
-        document.getElementById('errorMsg').style.display = 'none';
-        document.getElementById('priceCard').style.display = 'none';
-        document.getElementById('volCard').style.display   = 'none';
-        document.getElementById('infoCard').style.display  = 'none';
-        document.getElementById('periodBar').style.display = 'none';
+        document.getElementById('loading').style.display    = 'block';
+        document.getElementById('errorMsg').style.display   = 'none';
+        document.getElementById('priceCard').style.display  = 'none';
+        document.getElementById('volCard').style.display    = 'none';
+        document.getElementById('infoCard').style.display   = 'none';
+        document.getElementById('statsStrip').style.display = 'none';
+        document.getElementById('periodBar').style.display  = 'none';
 
-        fetch(`/api/history?symbol=${sym}&period=${per}`)
+        apiFetch(`/api/history?symbol=${encodeURIComponent(sym)}&period=${encodeURIComponent(per)}`)
           .then(r => r.json())
           .then(data => {
             document.getElementById('loading').style.display = 'none';
             if (data.error) { showError(data.error); return; }
+            lastData = data;
             renderInfo(data);
             renderPrice(data);
             renderVolume(data);
             document.getElementById('periodBar').style.display = 'flex';
           })
-          .catch(e => {
+          .catch(() => {
             document.getElementById('loading').style.display = 'none';
             showError('Erro ao obter dados.');
           });
@@ -287,30 +265,31 @@
         chgEl.className = 'info-chg ' + (chg >= 0 ? 'pos' : 'neg');
         document.getElementById('infoCard').style.display = 'flex';
 
-        // Quick links
-        document.getElementById('linkAnalysis').href = `/stock_analysis#${data.symbol}`;
-        document.getElementById('linkDCF').href      = `/dcf#${data.symbol}`;
-        document.getElementById('linkAnalysis').onclick = () => {
-          sessionStorage.setItem('analysisSymbol', data.symbol);
-        };
+        const encSym = encodeURIComponent(data.symbol);
+        document.getElementById('linkAnalysis').href = `/stock_analysis?symbol=${encSym}`;
+        document.getElementById('linkDCF').href      = `/dcf?symbol=${encSym}`;
 
-        // Stats strip
         const prices = data.close.filter(v => v != null);
-        const low52  = Math.min(...prices);
-        const high52 = Math.max(...prices);
+        const has52  = data.week52_low != null && data.week52_high != null;
+        const lowV   = has52 ? parseFloat(data.week52_low)  : Math.min(...prices);
+        const highV  = has52 ? parseFloat(data.week52_high) : Math.max(...prices);
         const cur    = parseFloat(data.current_price);
-        const pct52  = ((cur - low52) / (high52 - low52) * 100).toFixed(0);
-        const vols   = (data.volume || []).filter(v => v != null);
-        const avgVol = vols.length ? Math.round(vols.reduce((s,v) => s+v, 0) / vols.length) : null;
+        const range  = highV - lowV;
+        const pct52  = range > 0 ? Math.min(100, Math.max(0, Math.round((cur - lowV) / range * 100))) : 50;
+        const vols   = (data.volume || []).filter(v => v != null && v > 0);
+        const avgVol = vols.length ? Math.round(vols.reduce((s,v) => s + v, 0) / vols.length) : null;
 
-        document.getElementById('stat52L').textContent   = `$${low52.toFixed(2)}`;
-        document.getElementById('stat52H').textContent   = `$${high52.toFixed(2)}`;
+        document.getElementById('statLowLabel').textContent  = has52 ? 'Mín. 52 Sem.' : 'Mín. Período';
+        document.getElementById('statHighLabel').textContent = has52 ? 'Máx. 52 Sem.' : 'Máx. Período';
+        document.getElementById('stat52L').textContent   = `$${lowV.toFixed(2)}`;
+        document.getElementById('stat52H').textContent   = `$${highV.toFixed(2)}`;
         document.getElementById('stat52Pct').textContent = `${pct52}% do intervalo`;
         document.getElementById('stat52Bar').style.width = `${pct52}%`;
         document.getElementById('statAvgVol').textContent = avgVol
           ? (avgVol >= 1e6 ? (avgVol/1e6).toFixed(1)+'M' : (avgVol/1e3).toFixed(0)+'K')
           : '—';
-        document.getElementById('statPoints').textContent = `${prices.length} dias`;
+        document.getElementById('statPoints').textContent =
+          data.period === '1w' ? `${prices.length} horas` : `${prices.length} sessões`;
         document.getElementById('statsStrip').style.display = 'flex';
       }
 
@@ -366,9 +345,7 @@
             responsive: true,
             interaction: { mode: 'index', intersect: false },
             plugins: {
-              legend: {
-                labels: { font: { size: 12 }, usePointStyle: true }
-              },
+              legend: { labels: { font: { size: 12 }, usePointStyle: true } },
               tooltip: {
                 callbacks: {
                   label: ctx => `${ctx.dataset.label}: $${ctx.parsed.y?.toFixed(2) ?? '—'}`
@@ -376,20 +353,8 @@
               }
             },
             scales: {
-              x: {
-                ticks: {
-                  maxTicksLimit: 10,
-                  font: { size: 11 }
-                },
-                grid: { color: '#f5f5f5' }
-              },
-              y: {
-                ticks: {
-                  callback: v => '$' + v.toFixed(2),
-                  font: { size: 11 }
-                },
-                grid: { color: '#f5f5f5' }
-              }
+              x: { ticks: { maxTicksLimit: 10, font: { size: 11 } }, grid: { color: '#f5f5f5' } },
+              y: { ticks: { callback: v => '$' + v.toFixed(2), font: { size: 11 } }, grid: { color: '#f5f5f5' } }
             }
           }
         });
@@ -419,17 +384,10 @@
             responsive: true,
             plugins: {
               legend: { display: false },
-              tooltip: {
-                callbacks: {
-                  label: ctx => 'Volume: ' + ctx.parsed.y.toLocaleString('pt-PT')
-                }
-              }
+              tooltip: { callbacks: { label: ctx => 'Volume: ' + ctx.parsed.y.toLocaleString('pt-PT') } }
             },
             scales: {
-              x: {
-                ticks: { maxTicksLimit: 10, font: { size: 10 } },
-                grid: { display: false }
-              },
+              x: { ticks: { maxTicksLimit: 10, font: { size: 10 } }, grid: { display: false } },
               y: {
                 ticks: {
                   callback: v => {
@@ -462,18 +420,19 @@
           showMA200 = !showMA200;
           document.getElementById('btnMA200').classList.toggle('on', showMA200);
         }
-        if (currentSymbol) load(currentSymbol, currentPeriod);
+        // Re-render instantâneo sem repetir pedido ao servidor
+        if (lastData) renderPrice(lastData);
       }
 
       document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('symInput').addEventListener('keydown', e => {
           if (e.key === 'Enter') load();
         });
-        // Se vier ?symbol= na URL
-        const sym = new URLSearchParams(window.location.search).get('symbol');
+        const params = new URLSearchParams(window.location.search);
+        const sym = params.get('symbol') || (window.location.hash ? window.location.hash.replace('#', '') : '');
         if (sym) {
-          document.getElementById('symInput').value = sym;
-          load(sym);
+          document.getElementById('symInput').value = sym.toUpperCase();
+          load(sym.toUpperCase());
         }
       });
     </script>

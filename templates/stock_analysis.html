@@ -3,14 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Informação Stock</title>
+    <title>Análise de Ações — PortfolioManager</title>
+    {% include '_head_meta.html' %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
-      .container { width: 92%; max-width: 1300px; margin: 28px auto; }
-      #content   { }
+      .container { width: 92%; max-width: 1300px; margin: 24px auto 40px; }
 
-      /* ── Search card ── */
       .sa-search-card {
         background: #fff; border-radius: 12px; padding: 22px 26px;
         box-shadow: 0 2px 10px rgba(0,0,0,.08); margin-bottom: 20px;
@@ -23,14 +22,15 @@
         transition: border-color .2s;
       }
       #tickerInput:focus { outline: none; border-color: #3498db; background: #fff; }
-      button {
+      .sa-btn {
         padding: 11px 26px; background: #3498db; color: #fff;
         border: none; border-radius: 8px; cursor: pointer;
         font-size: 15px; font-weight: 600; width: auto; transition: background .2s;
       }
-      button:hover { background: #2980b9; }
+      .sa-btn:hover { background: #2980b9; }
 
-      /* ── Quick actions ── */
+      @keyframes spin { to { transform: rotate(360deg); } }
+
       #quickActions {
         display: none; gap: 10px; flex-wrap: wrap; margin-bottom: 20px;
       }
@@ -51,7 +51,6 @@
       .qa-comp  { color: #5d6d7e; border-color: #bdc3c7; background: #f8f9fa; }
       .qa-comp:hover { background: #ecf0f1; }
 
-      /* ── Mini chart ── */
       #miniChartPanel {
         display: none; background: #fff; border-radius: 12px;
         padding: 20px 24px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
@@ -73,11 +72,10 @@
       .mini-chg.neg { color: #e74c3c; }
       #miniCanvas  { height: 150px !important; }
 
-      /* ── Scoring panel ── */
       .scoring-panel {
-        background: #fff; border-radius: 10px;
+        background: #fff; border-radius: 12px;
         box-shadow: 0 2px 10px rgba(0,0,0,.08);
-        padding: 20px; margin-top: 24px;
+        padding: 20px; margin-top: 20px;
       }
       .scoring-header {
         display: flex; align-items: center; gap: 20px;
@@ -112,34 +110,31 @@
       .crit-val   { color: #555; font-size: 12px; }
       .crit-hint  { color: #888; font-size: 11px; font-style: italic; }
 
-      /* ── Results sections ── */
       .results-container_title {
         display: flex; justify-content: center; width: 100%; margin-top: 20px;
       }
       .results-container {
-        display: flex; justify-content: space-between; width: 100%; margin-top: 10px; flex-wrap: wrap;
+        display: flex; justify-content: space-between; width: 100%; margin-top: 10px; flex-wrap: wrap; gap: 12px;
       }
       .results-section {
-        width: 19%; display: flex; flex-direction: column;
-        margin-bottom: 20px; background: #f8f9fa;
-        padding: 10px; border-radius: 5px;
-        box-shadow: 0 0 5px rgba(0,0,0,.05); margin-top: 20px;
+        flex: 1 1 200px; display: flex; flex-direction: column;
+        margin-bottom: 12px; background: #fff;
+        padding: 16px; border-radius: 10px;
+        box-shadow: 0 2px 8px rgba(0,0,0,.06); margin-top: 10px;
       }
       .results-section h2 {
         color: #2c3e50; border-bottom: 2px solid #3498db;
-        padding-bottom: 5px; margin-top: 0; margin-bottom: 12px; font-size: 14px;
+        padding-bottom: 6px; margin-top: 0; margin-bottom: 12px; font-size: 14px;
       }
 
-      /* ── Metric items with dot ── */
       .metric-item {
         display: flex; flex-direction: column;
         padding: 5px 0; border-bottom: 1px solid #ecf0f1; font-size: 13px;
       }
+      .metric-item:last-child { border-bottom: none; }
       .metric-label { font-weight: bold; color: #34495e; margin-bottom: 2px; }
       .metric-val   { display: flex; align-items: center; gap: 5px; }
-      .dot {
-        width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
-      }
+      .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
       .dot.pos  { background: #27ae60; }
       .dot.neg  { background: #e74c3c; }
       .dot.warn { background: #e67e22; }
@@ -150,46 +145,29 @@
       .val-text      { color: #2980b9; }
 
       @media (max-width: 900px) {
-        .results-section { width: 48%; }
-        .criteria-grid   { grid-template-columns: repeat(2,1fr); }
+        .criteria-grid { grid-template-columns: repeat(2,1fr); }
       }
       @media (max-width: 600px) {
-        .results-section { width: 100%; }
-        .criteria-grid   { grid-template-columns: 1fr; }
-        #tickerInput { width: 100%; margin-bottom: 8px; }
-        button { width: 100%; }
+        .criteria-grid { grid-template-columns: 1fr; }
+        #tickerInput { max-width: 100%; width: 100%; }
+        .sa-btn { width: 100%; }
       }
     </style>
   </head>
   <body>
-    <nav class="main-nav">
-      <ul>
-        <li><a href="{{ url_for('index') }}">Home</a></li>
-        <li><a href="{{ url_for('portfolio') }}">Portfolio</a></li>
-        <li><a href="{{ url_for('stock_analysis') }}">Stock Analysis</a></li>
-        <li><a href="{{ url_for('dcf') }}">Valor Intrínseco</a></li>
-        <li><a href="{{ url_for('transactions') }}">Histórico</a></li>
-        <li><a href="{{ url_for('alerts') }}">Alertas</a></li>
-        <li><a href="{{ url_for('comparator') }}">Comparador</a></li>
-        <li><a href="{{ url_for('chart_page') }}">Gráfico</a></li>
-        <li><a href="{{ url_for('watchlist') }}">Watchlist</a></li>
-      </ul>
-    </nav>
+    {% include '_nav.html' %}
 
     <div class="container">
       <div id="content">
-
-        <!-- Search card -->
         <div class="sa-search-card">
-          <input type="text" id="tickerInput" placeholder="Ticker (ex: AAPL)" />
-          <button onclick="fetchStockAnalysis()">Analisar</button>
+          <input type="text" id="tickerInput" placeholder="Ticker (ex: AAPL)" maxlength="15" />
+          <button class="sa-btn" onclick="fetchStockAnalysis()">Analisar</button>
           <div id="loadingInline" style="display:none;font-size:13px;color:#95a5a6">
             <span style="display:inline-block;width:14px;height:14px;border:2px solid #ddd;border-top-color:#3498db;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:6px"></span>
             A obter dados...
           </div>
         </div>
 
-        <!-- Quick actions (visible after analysis) -->
         <div id="quickActions">
           <a id="qaChart" href="#" class="qa-btn qa-chart">📈 Gráfico</a>
           <a id="qaDCF"   href="#" class="qa-btn qa-dcf">💡 DCF</a>
@@ -198,7 +176,6 @@
           <button class="qa-btn qa-alert" id="qaAlert">🔔 Adicionar Alerta</button>
         </div>
 
-        <!-- Mini chart -->
         <div id="miniChartPanel">
           <div class="mini-chart-header">
             <h3 id="miniChartTitle">Preço — 6 Meses</h3>
@@ -210,74 +187,63 @@
           <canvas id="miniCanvas"></canvas>
         </div>
 
-        <!-- Scoring -->
         <div id="scoring" style="display:none" class="scoring-panel"></div>
 
-        <!-- Info -->
         <div id="result" class="results-container_title">
           <div id="title" class="results-section" style="width:100%">
             <h2>Informações</h2>
           </div>
         </div>
 
-        <!-- Data -->
         <div id="results" class="results-container">
-          <div id="values"       class="results-section"><h2>Valores</h2></div>
-          <div id="ratios"       class="results-section"><h2>Rácios</h2></div>
-          <div id="margins"      class="results-section"><h2>Margens</h2></div>
-          <div id="saude"        class="results-section"><h2>Saúde</h2></div>
-          <div id="tecnico"      class="results-section"><h2>Técnico</h2></div>
+          <div id="values"  class="results-section"><h2>Valores</h2></div>
+          <div id="ratios"  class="results-section"><h2>Rácios</h2></div>
+          <div id="margins" class="results-section"><h2>Margens</h2></div>
+          <div id="saude"   class="results-section"><h2>Saúde</h2></div>
+          <div id="tecnico" class="results-section"><h2>Técnico</h2></div>
         </div>
       </div>
     </div>
 
     <script>
-      /* ──────────────────────────────────────────
-         Helpers
-      ────────────────────────────────────────── */
       function safeFixed(v, d = 2) {
         if (v === null || v === undefined || v === 'N/A') return 'N/A';
         const n = parseFloat(v);
-        return isNaN(n) ? (v ?? 'N/A') : n.toFixed(d);
+        return isNaN(n) ? String(v) : n.toFixed(d);
       }
 
       function parsePct(str) {
-        // "15.23%" → 15.23
         if (!str || str === 'N/A') return null;
-        return parseFloat(str.replace('%', ''));
+        const n = parseFloat(String(str).replace('%', ''));
+        return isNaN(n) ? null : n;
       }
 
-      /* signal: 'pos' | 'neg' | 'warn' | 'neu' */
       function metricHtml(label, value, signal) {
         const sig = signal || 'neu';
         const valClass = sig === 'pos' ? 'pos' : sig === 'neg' ? 'neg' : sig === 'warn' ? 'warn' : '';
         return `
           <div class="metric-item">
-            <div class="metric-label">${label}</div>
+            <div class="metric-label">${escapeHtml(label)}</div>
             <div class="metric-val">
               <span class="dot ${sig}"></span>
-              <span class="val-text ${valClass}">${value ?? 'N/A'}</span>
+              <span class="val-text ${valClass}">${escapeHtml(value ?? 'N/A')}</span>
             </div>
           </div>`;
       }
 
       function section(title, items) {
-        return '<h2>' + title + '</h2>' + items.map(i => metricHtml(i.l, i.v, i.s)).join('');
+        return '<h2>' + escapeHtml(title) + '</h2>' + items.map(i => metricHtml(i.l, i.v, i.s)).join('');
       }
 
-      /* ──────────────────────────────────────────
-         Scoring Model (12 critérios)
-      ────────────────────────────────────────── */
       function computeScore(d) {
         const criteria = [];
         let score = 0;
 
         function add(label, pass, value, hint) {
-          if (pass !== null) { score += pass ? 1 : 0; }
+          if (pass !== null) score += pass ? 1 : 0;
           criteria.push({ label, pass, value, hint });
         }
 
-        // — Saúde Financeira —
         const sp = parseFloat(d.springate);
         if (!isNaN(sp))
           add('Springate > 0.862', sp > 0.862, sp.toFixed(2),
@@ -303,7 +269,6 @@
           add('Current Ratio > 1.5', cr > 1.5, cr.toFixed(2),
               cr > 1.5 ? 'Boa liquidez' : cr > 1 ? 'Liquidez aceitável' : 'Liquidez fraca');
 
-        // — Valorização —
         const pe = parseFloat(d.trailingPE);
         if (!isNaN(pe) && pe > 0)
           add('P/E < 25', pe < 25, pe.toFixed(2),
@@ -319,7 +284,6 @@
           add('Tobin Q < 1', tq < 1, tq.toFixed(2),
               tq < 1 ? 'Ativos subavaliados pelo mercado' : 'Mercado valoriza acima dos ativos');
 
-        // — Técnico —
         const rsi = parseFloat(d.rsi);
         if (!isNaN(rsi))
           add('RSI 30–70', rsi >= 30 && rsi <= 70, rsi.toFixed(1),
@@ -327,14 +291,12 @@
 
         const macd = parseFloat(d.macd), sig = parseFloat(d.signal);
         if (!isNaN(macd) && !isNaN(sig))
-          add('MACD > Signal', macd > sig,
-              `${macd.toFixed(2)} / ${sig.toFixed(2)}`,
+          add('MACD > Signal', macd > sig, `${macd.toFixed(2)} / ${sig.toFixed(2)}`,
               macd > sig ? 'Momentum de alta' : 'Momentum de baixa');
 
         const s50 = parseFloat(d.sma50), s200 = parseFloat(d.sma200);
         if (!isNaN(s50) && !isNaN(s200))
-          add('SMA50 > SMA200', s50 > s200,
-              `${s50.toFixed(2)} / ${s200.toFixed(2)}`,
+          add('SMA50 > SMA200', s50 > s200, `${s50.toFixed(2)} / ${s200.toFixed(2)}`,
               s50 > s200 ? 'Golden Cross — tendência de alta' : 'Death Cross — tendência de baixa');
 
         const kai = parseFloat(d.kairi);
@@ -346,6 +308,7 @@
       }
 
       function getRating(score, total) {
+        if (!total) return { label: 'Sem dados suficientes', color: '#7f8c8d', bg: '#f2f4f4' };
         const p = score / total;
         if (p >= 0.83) return { label: 'Muito Positivo', color: '#0e6b0e', bg: '#d5f5e3' };
         if (p >= 0.58) return { label: 'Positivo',       color: '#27ae60', bg: '#eafaf1' };
@@ -362,9 +325,9 @@
           <div class="criterion ${c.pass ? 'pass' : 'fail'}">
             <span class="crit-icon">${c.pass ? '✅' : '❌'}</span>
             <div class="crit-body">
-              <span class="crit-label">${c.label}</span>
-              <span class="crit-val">${c.value}</span>
-              <span class="crit-hint">${c.hint}</span>
+              <span class="crit-label">${escapeHtml(c.label)}</span>
+              <span class="crit-val">${escapeHtml(c.value)}</span>
+              <span class="crit-hint">${escapeHtml(c.hint)}</span>
             </div>
           </div>`).join('');
 
@@ -376,16 +339,13 @@
               <span class="score-denom">/ ${total}</span>
             </div>
             <div class="score-meta">
-              <h3 style="color:${rating.color}">${rating.label}</h3>
+              <h3 style="color:${rating.color}">${escapeHtml(rating.label)}</h3>
               <p>${score} de ${total} critérios positivos</p>
             </div>
           </div>
           <div class="criteria-grid">${criteriaHtml}</div>`;
       }
 
-      /* ──────────────────────────────────────────
-         Signal helpers para métricas individuais
-      ────────────────────────────────────────── */
       function peSignal(v)   { const n=parseFloat(v); if(isNaN(n)||n<=0) return 'neu'; return n<15?'pos':n<25?'warn':'neg'; }
       function pegSignal(v)  { const n=parseFloat(v); if(isNaN(n)||n<=0) return 'neu'; return n<1?'pos':n<2?'warn':'neg'; }
       function crSignal(v)   { const n=parseFloat(v); if(isNaN(n))       return 'neu'; return n>2?'pos':n>1?'warn':'neg'; }
@@ -403,73 +363,78 @@
       function kairiSignal(v){ const n=parseFloat(v); if(isNaN(n)) return 'neu'; return n<0?'pos':n>5?'neg':'warn'; }
       function recSignal(v)  { const n=parseFloat(v); if(isNaN(n)) return 'neu'; return n<=2?'pos':n<=3?'warn':'neg'; }
 
-      /* ──────────────────────────────────────────
-         Fetch & display
-      ────────────────────────────────────────── */
       let miniChartInst = null;
-      let _currentSym   = '';
 
       function fetchStockAnalysis() {
         const symbol = document.getElementById('tickerInput').value.trim().toUpperCase();
         if (!symbol) { alert('Insere um símbolo válido.'); return; }
-        _currentSym = symbol;
+        document.getElementById('tickerInput').value = symbol;
 
-        // Loading state
-        document.getElementById('loadingInline').style.display = 'inline-block';
-        document.getElementById('quickActions').style.display  = 'none';
+        document.getElementById('loadingInline').style.display  = 'inline-block';
+        document.getElementById('quickActions').style.display   = 'none';
         document.getElementById('miniChartPanel').style.display = 'none';
-        document.getElementById('scoring').style.display = 'none';
+        document.getElementById('scoring').style.display        = 'none';
         ['title','values','ratios','margins','saude','tecnico'].forEach(id => {
           document.getElementById(id).innerHTML = `<h2 style="color:#bdc3c7">A carregar...</h2>`;
         });
 
-        fetch('/stock_analysis', {
+        apiFetch('/stock_analysis', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ symbol })
         })
-        .then(r => { if (!r.ok) throw new Error(); return r.json(); })
+        .then(async r => {
+          const data = await r.json();
+          if (!r.ok || data.error) throw new Error(data.error || 'Erro ao obter dados da ação.');
+          return data;
+        })
         .then(data => {
           document.getElementById('loadingInline').style.display = 'none';
-          if (data.error) { alert(data.error); return; }
           displayResults(data, symbol);
           showQuickActions(symbol);
           loadMiniChart(symbol);
         })
-        .catch(() => {
+        .catch(err => {
           document.getElementById('loadingInline').style.display = 'none';
-          alert('Erro ao obter dados da ação.');
+          alert(err.message || 'Erro ao obter dados da ação.');
         });
       }
 
-      /* ── Quick action buttons ── */
       function showQuickActions(symbol) {
-        document.getElementById('qaChart').href = `/chart?symbol=${symbol}`;
-        document.getElementById('qaDCF').href   = `/dcf#${symbol}`;
-        document.getElementById('qaComp').href  = `/comparator`;
+        const enc = encodeURIComponent(symbol);
+        document.getElementById('qaChart').href = `/chart?symbol=${enc}`;
+        document.getElementById('qaDCF').href   = `/dcf?symbol=${enc}`;
+        document.getElementById('qaComp').href  = `/comparator?symbol=${enc}`;
 
-        document.getElementById('qaWL').onclick = () => {
-          fetch('/api/watchlist', {
+        const wlBtn = document.getElementById('qaWL');
+        wlBtn.textContent = '👁 Watchlist';
+        wlBtn.style.background = '';
+        wlBtn.style.color = '';
+
+        wlBtn.onclick = () => {
+          apiFetch('/api/watchlist', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({symbol, note: 'Via Stock Analysis'})
+            body: JSON.stringify({symbol, note: 'Via Análise'})
           })
-          .then(r => r.json())
-          .then(d => {
-            if (d.error && !d.error.includes('já existe')) { alert(d.error); return; }
-            const btn = document.getElementById('qaWL');
-            btn.textContent = '✅ Na Watchlist';
-            btn.style.background = '#8e44ad';
-            btn.style.color = '#fff';
+          .then(async r => ({ status: r.status, data: await r.json() }))
+          .then(({ status, data }) => {
+            if (data.error && status !== 409 && !data.error.includes('já está na watchlist')) {
+              alert(data.error);
+              return;
+            }
+            wlBtn.textContent = '✅ Na Watchlist';
+            wlBtn.style.background = '#8e44ad';
+            wlBtn.style.color = '#fff';
           })
           .catch(() => alert('Erro ao adicionar à watchlist.'));
         };
 
         document.getElementById('qaAlert').onclick = () => {
           const price = prompt(`Preço alvo para ${symbol} ($):`);
-          if (!price || isNaN(parseFloat(price))) return;
-          const dir = confirm('Alertar quando o preço SUBIR acima deste valor?\n(Cancela = quando descer abaixo)') ? 'above' : 'below';
-          fetch('/api/alerts', {
+          if (!price || isNaN(parseFloat(price)) || parseFloat(price) <= 0) return;
+          const dir = confirm('Alertar quando o preço SUBIR acima deste valor?\n(Cancelar = quando descer abaixo)') ? 'above' : 'below';
+          apiFetch('/api/alerts', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({symbol, target_price: parseFloat(price), direction: dir})
@@ -485,14 +450,11 @@
         document.getElementById('quickActions').style.display = 'flex';
       }
 
-      /* ── Mini chart ── */
       function loadMiniChart(symbol) {
-        fetch(`/api/history?symbol=${symbol}&period=6mo`)
+        apiFetch(`/api/history?symbol=${encodeURIComponent(symbol)}&period=6mo`)
           .then(r => r.json())
           .then(data => {
             if (data.error || !data.close) return;
-
-            // Price info
             const price = parseFloat(data.current_price);
             const chg   = parseFloat(data.chg);
             document.getElementById('miniPrice').textContent = `$${price.toFixed(2)}`;
@@ -501,7 +463,6 @@
             chgEl.className = 'mini-chg ' + (chg >= 0 ? 'pos' : 'neg');
             document.getElementById('miniChartTitle').textContent = `${symbol} — 6 Meses`;
 
-            // Chart
             if (miniChartInst) { miniChartInst.destroy(); miniChartInst = null; }
             const up    = chg >= 0;
             const color = up ? '#27ae60' : '#e74c3c';
@@ -532,17 +493,14 @@
                 }
               }
             });
-
             document.getElementById('miniChartPanel').style.display = 'block';
           })
-          .catch(() => {}); // silently skip if history fails
+          .catch(() => {});
       }
 
       function displayResults(d, symbol) {
-        // Scoring
         renderScoring(d);
 
-        // Título / info
         document.getElementById('title').innerHTML = section(`Análise: ${symbol}`, [
           { l: 'Empresa',   v: d.shortName },
           { l: 'Setor',     v: d.sector },
@@ -551,82 +509,81 @@
           { l: 'Preço',     v: d.price },
         ]);
 
-        // Valores
         document.getElementById('values').innerHTML = section('Valores', [
-          { l: 'Market Cap',          v: d.marketCap },
-          { l: 'Enterprise Value',    v: d.enterpriseValue },
-          { l: 'Preço Atual',         v: d.currentPrice },
-          { l: 'Preço Alvo',          v: d.targetMedianPrice },
-          { l: 'Receita',             v: d.totalRevenue },
-          { l: 'Lucro Líquido',       v: d.netIncomeToCommon },
-          { l: 'Caixa',               v: d.totalCash },
-          { l: 'Dívida Total',        v: d.totalDebt },
-          { l: 'Free Cash Flow',      v: d.freeCashflow },
-          { l: 'Shares Outstanding',  v: d.sharesOutstanding },
-          { l: 'Book Value / Share',  v: safeFixed(d.bookValue) },
+          { l: 'Market Cap',         v: d.marketCap },
+          { l: 'Enterprise Value',   v: d.enterpriseValue },
+          { l: 'Preço Atual',        v: safeFixed(d.currentPrice) },
+          { l: 'Preço Alvo',         v: d.targetMedianPrice },
+          { l: 'Receita',            v: d.totalRevenue },
+          { l: 'Lucro Líquido',      v: d.netIncomeToCommon },
+          { l: 'Caixa',              v: d.totalCash },
+          { l: 'Dívida Total',       v: d.totalDebt },
+          { l: 'Free Cash Flow',     v: d.freeCashflow },
+          { l: 'Shares Outstanding', v: d.sharesOutstanding },
+          { l: 'Book Value / Share', v: safeFixed(d.bookValue) },
         ]);
 
-        // Rácios
         document.getElementById('ratios').innerHTML = section('Rácios', [
-          { l: 'P/E',             v: safeFixed(d.trailingPE),   s: peSignal(d.trailingPE) },
-          { l: 'P/E Fwd',        v: safeFixed(d.forwardPE),    s: peSignal(d.forwardPE) },
-          { l: 'EPS',             v: safeFixed(d.trailingEps),  s: parseFloat(d.trailingEps)>0?'pos':'neg' },
-          { l: 'EPS Fwd',        v: safeFixed(d.forwardEps),   s: parseFloat(d.forwardEps)>0?'pos':'neg' },
-          { l: 'PEG',             v: safeFixed(d.pegRatio),     s: pegSignal(d.pegRatio) },
-          { l: 'Dividendo',       v: d.dividendRate },
-          { l: 'Beta',            v: safeFixed(d.beta) },
-          { l: 'Current Ratio',   v: safeFixed(d.currentRatio), s: crSignal(d.currentRatio) },
-          { l: 'Quick Ratio',     v: safeFixed(d.quickRatio),   s: qrSignal(d.quickRatio) },
-          { l: 'EV/EBITDA',       v: safeFixed(d.enterpriseToEbitda) },
-          { l: 'Debt/Equity',     v: safeFixed(d.debtToEquity), s: deSignal(d.debtToEquity) },
-          { l: 'ROE',             v: d.roe,                     s: pctSignal(d.roe) },
-          { l: 'ROA',             v: d.roa,                     s: pctSignal(d.roa) },
-          { l: 'ROCE',            v: d.roce,                    s: pctSignal(d.roce) },
-          { l: 'ROIC',            v: d.roic,                    s: pctSignal(d.roic) },
+          { l: 'P/E',           v: safeFixed(d.trailingPE),   s: peSignal(d.trailingPE) },
+          { l: 'P/E Fwd',       v: safeFixed(d.forwardPE),    s: peSignal(d.forwardPE) },
+          { l: 'EPS',           v: safeFixed(d.trailingEps),  s: isNaN(parseFloat(d.trailingEps)) ? 'neu' : (parseFloat(d.trailingEps)>0?'pos':'neg') },
+          { l: 'EPS Fwd',       v: safeFixed(d.forwardEps),   s: isNaN(parseFloat(d.forwardEps)) ? 'neu' : (parseFloat(d.forwardEps)>0?'pos':'neg') },
+          { l: 'PEG',           v: safeFixed(d.pegRatio),     s: pegSignal(d.pegRatio) },
+          { l: 'Dividendo',     v: d.dividendRate },
+          { l: 'Beta',          v: safeFixed(d.beta) },
+          { l: 'Current Ratio', v: safeFixed(d.currentRatio), s: crSignal(d.currentRatio) },
+          { l: 'Quick Ratio',   v: safeFixed(d.quickRatio),   s: qrSignal(d.quickRatio) },
+          { l: 'EV/EBITDA',     v: safeFixed(d.enterpriseToEbitda) },
+          { l: 'Debt/Equity',   v: safeFixed(d.debtToEquity), s: deSignal(d.debtToEquity) },
+          { l: 'ROE',           v: d.roe,                     s: pctSignal(d.roe) },
+          { l: 'ROA',           v: d.roa,                     s: pctSignal(d.roa) },
+          { l: 'ROCE',          v: d.roce,                    s: pctSignal(d.roce) },
+          { l: 'ROIC',          v: d.roic,                    s: pctSignal(d.roic) },
         ]);
 
-        // Margens
         document.getElementById('margins').innerHTML = section('Margens', [
-          { l: 'Margem Bruta',       v: d.grossMargin,       s: pctSignal(d.grossMargin) },
-          { l: 'Margem Operacional', v: d.operatingMargins,  s: pctSignal(d.operatingMargins) },
-          { l: 'Margem Líquida',     v: d.profitMargins,     s: pctSignal(d.profitMargins) },
-          { l: 'Margem EBITDA',      v: d.ebitdaMargins,     s: pctSignal(d.ebitdaMargins) },
-          { l: 'Cresc. Receita',     v: d.revenueGrowth,     s: pctSignal(d.revenueGrowth) },
-          { l: 'Cresc. Lucro',       v: d.earningsGrowth,    s: pctSignal(d.earningsGrowth) },
+          { l: 'Margem Bruta',       v: d.grossMargin,      s: pctSignal(d.grossMargin) },
+          { l: 'Margem Operacional', v: d.operatingMargins, s: pctSignal(d.operatingMargins) },
+          { l: 'Margem Líquida',     v: d.profitMargins,    s: pctSignal(d.profitMargins) },
+          { l: 'Margem EBITDA',      v: d.ebitdaMargins,    s: pctSignal(d.ebitdaMargins) },
+          { l: 'Cresc. Receita',     v: d.revenueGrowth,    s: pctSignal(d.revenueGrowth) },
+          { l: 'Cresc. Lucro',       v: d.earningsGrowth,   s: pctSignal(d.earningsGrowth) },
         ]);
 
-        // Saúde Financeira
         document.getElementById('saude').innerHTML = section('Saúde', [
-          { l: 'Recomendação',  v: d.recommendationKey },
-          { l: 'Média Rec.',    v: safeFixed(d.recommendationMean), s: recSignal(d.recommendationMean) },
-          { l: 'Springate',     v: safeFixed(d.springate),  s: spSignal(d.springate) },
-          { l: 'Zmijewski',     v: safeFixed(d.zmij),       s: zmijSignal(d.zmij) },
-          { l: 'M-Score',       v: safeFixed(d.mscore),     s: msSignal(d.mscore) },
-          { l: 'Sloan',         v: safeFixed(d.sloan, 3),   s: slSignal(d.sloan) },
-          { l: 'Tobin Q',       v: safeFixed(d.tobinQ),     s: tqSignal(d.tobinQ) },
+          { l: 'Recomendação', v: d.recommendationKey },
+          { l: 'Média Rec.',   v: safeFixed(d.recommendationMean), s: recSignal(d.recommendationMean) },
+          { l: 'Springate',    v: safeFixed(d.springate),          s: spSignal(d.springate) },
+          { l: 'Zmijewski',    v: safeFixed(d.zmij),               s: zmijSignal(d.zmij) },
+          { l: 'M-Score',      v: safeFixed(d.mscore),             s: msSignal(d.mscore) },
+          { l: 'Sloan',        v: safeFixed(d.sloan, 3),           s: slSignal(d.sloan) },
+          { l: 'Tobin Q',      v: safeFixed(d.tobinQ),             s: tqSignal(d.tobinQ) },
         ]);
 
-        // Técnico
+        const kairiVal = safeFixed(d.kairi);
         document.getElementById('tecnico').innerHTML = section('Técnico', [
-          { l: 'RSI',          v: safeFixed(d.rsi, 1),    s: rsiSignal(d.rsi) },
-          { l: 'MACD',         v: safeFixed(d.macd),      s: macdSignal(d.macd, d.signal) },
-          { l: 'Signal Line',  v: safeFixed(d.signal) },
-          { l: 'SMA 50',       v: safeFixed(d.sma50),     s: smaSignal(d.sma50, d.sma200) },
-          { l: 'SMA 200',      v: safeFixed(d.sma200) },
-          { l: 'Kairi',        v: safeFixed(d.kairi) + '%', s: kairiSignal(d.kairi) },
+          { l: 'RSI',         v: safeFixed(d.rsi, 1),                      s: rsiSignal(d.rsi) },
+          { l: 'MACD',        v: safeFixed(d.macd),                        s: macdSignal(d.macd, d.signal) },
+          { l: 'Signal Line', v: safeFixed(d.signal) },
+          { l: 'SMA 50',      v: safeFixed(d.sma50),                       s: smaSignal(d.sma50, d.sma200) },
+          { l: 'SMA 200',     v: safeFixed(d.sma200) },
+          { l: 'Kairi',       v: kairiVal === 'N/A' ? 'N/A' : kairiVal + '%', s: kairiSignal(d.kairi) },
         ]);
       }
 
-      // Enter key support + auto-fill from watchlist shortcut
       document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('tickerInput').addEventListener('keydown', e => {
           if (e.key === 'Enter') fetchStockAnalysis();
         });
 
-        // Auto-fetch if coming from watchlist analysis shortcut
-        const autoSym = sessionStorage.getItem('analysisSymbol');
+        const params = new URLSearchParams(window.location.search);
+        const fromQuery = params.get('symbol');
+        const fromHash  = window.location.hash ? window.location.hash.replace('#', '').trim() : '';
+        const fromSess  = pmStorage.getSession('analysisSymbol');
+        const autoSym   = (fromQuery || fromHash || fromSess || '').trim().toUpperCase();
+
+        if (fromSess) pmStorage.removeSession('analysisSymbol');
         if (autoSym) {
-          sessionStorage.removeItem('analysisSymbol');
           document.getElementById('tickerInput').value = autoSym;
           fetchStockAnalysis();
         }

@@ -1,0 +1,89 @@
+<nav class="main-nav" aria-label="Navegação principal">
+  <div class="nav-inner">
+    <a href="{{ url_for('index') }}" class="nav-brand">
+      <span class="nav-brand-dot"></span>PortfolioManager
+    </a>
+    <button type="button" class="nav-toggle" id="navToggle" aria-label="Abrir menu" aria-expanded="false">
+      <span></span><span></span><span></span>
+    </button>
+    <div class="nav-drawer" id="navDrawer">
+      <ul class="nav-links">
+        <li><a href="{{ url_for('index') }}" class="{{ 'active' if request.endpoint == 'index' else '' }}">Home</a></li>
+        <li><a href="{{ url_for('portfolio') }}" class="{{ 'active' if request.endpoint == 'portfolio' else '' }}">Portfolio</a></li>
+        <li><a href="{{ url_for('stock_analysis') }}" class="{{ 'active' if request.endpoint == 'stock_analysis' else '' }}">Análise</a></li>
+        <li><a href="{{ url_for('dcf') }}" class="{{ 'active' if request.endpoint == 'dcf' else '' }}">DCF</a></li>
+        <li><a href="{{ url_for('transactions') }}" class="{{ 'active' if request.endpoint == 'transactions' else '' }}">Histórico</a></li>
+        <li><a href="{{ url_for('alerts') }}" class="{{ 'active' if request.endpoint == 'alerts' else '' }}">Alertas</a></li>
+        <li><a href="{{ url_for('comparator') }}" class="{{ 'active' if request.endpoint == 'comparator' else '' }}">Comparador</a></li>
+        <li><a href="{{ url_for('chart_page') }}" class="{{ 'active' if request.endpoint == 'chart_page' else '' }}">Gráfico</a></li>
+        <li><a href="{{ url_for('watchlist') }}" class="{{ 'active' if request.endpoint == 'watchlist' else '' }}">Watchlist</a></li>
+      </ul>
+      <div class="nav-account">
+        <button type="button" class="nav-btn-pw" onclick="pmOpenPasswordModal()" title="Alterar palavra-passe">🔑 Conta</button>
+        <a href="{{ url_for('logout') }}" class="nav-btn-logout" title="Terminar sessão">Sair</a>
+      </div>
+    </div>
+  </div>
+</nav>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+    <div class="pm-flash-wrap">
+      {% for category, message in messages %}
+        <div class="pm-flash pm-flash-{{ category }}">{{ message }}</div>
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endwith %}
+
+<!-- Modal global: Alterar Palavra-passe -->
+<div id="pmModalPassword" class="pm-modal-overlay" style="display:none">
+  <div class="pm-modal-box">
+    <h2>Alterar Palavra-passe</h2>
+    <div id="pmPwFeedback" class="pm-pw-feedback" style="display:none"></div>
+    <form id="pmPwForm" onsubmit="pmSubmitPassword(event)">
+      <div class="pm-fg">
+        <label for="pmOldPw">Palavra-passe atual</label>
+        <input id="pmOldPw" type="password" required autocomplete="current-password" />
+      </div>
+      <div class="pm-fg">
+        <label for="pmNewPw">Nova palavra-passe (mín. 6 caracteres)</label>
+        <input id="pmNewPw" type="password" minlength="6" required autocomplete="new-password" />
+      </div>
+      <div class="pm-fg">
+        <label for="pmConfirmPw">Confirmar nova palavra-passe</label>
+        <input id="pmConfirmPw" type="password" minlength="6" required autocomplete="new-password" />
+      </div>
+      <div class="pm-modal-actions">
+        <button type="button" class="pm-btn-cancel" onclick="pmClosePasswordModal()">Cancelar</button>
+        <button type="submit" class="pm-btn-confirm">Guardar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal global: Restaurar Backup JSON -->
+<div id="pmModalRestore" class="pm-modal-overlay" style="display:none">
+  <div class="pm-modal-box">
+    <h2>Restaurar Backup JSON</h2>
+    <p class="pm-modal-desc">Seleciona um ficheiro de backup exportado anteriormente pelo PortfolioManager.</p>
+    <div id="pmRestoreFeedback" class="pm-pw-feedback" style="display:none"></div>
+    <div class="pm-fg">
+      <label for="pmRestoreFile">Ficheiro JSON</label>
+      <input id="pmRestoreFile" type="file" accept=".json,application/json" />
+    </div>
+    <div class="pm-fg">
+      <label for="pmRestoreMode">Modo de importação</label>
+      <select id="pmRestoreMode">
+        <option value="replace">Substituir dados atuais (restauro completo)</option>
+        <option value="merge">Fundir com dados existentes</option>
+      </select>
+    </div>
+    <div class="pm-modal-actions">
+      <button type="button" class="pm-btn-cancel" onclick="pmCloseRestoreModal()">Cancelar</button>
+      <button type="button" class="pm-btn-confirm" onclick="pmRunRestore()">Restaurar</button>
+    </div>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='js/common.js') }}"></script>

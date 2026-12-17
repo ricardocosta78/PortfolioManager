@@ -3,33 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Portfolio — Portfolio Manager</title>
+  <title>Portfolio — PortfolioManager</title>
+  {% include '_head_meta.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
-    .page { width: 92%; max-width: 1300px; margin: 28px auto; }
+    .page { width: 92%; max-width: 1300px; margin: 24px auto 40px; }
 
-    /* ── Header ── */
+    /* Header */
     .page-header {
       display: flex; align-items: center; justify-content: space-between;
       margin-bottom: 20px; flex-wrap: wrap; gap: 12px;
     }
-    .page-header h1 { margin: 0; font-size: 26px; color: #2c3e50; }
-    .header-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .page-header h1 { margin: 0; font-size: 26px; color: #2c3e50; text-align: left; }
+    .header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .btn-primary {
-      padding: 10px 22px; background: #3498db; color: #fff;
-      border: none; border-radius: 8px; font-size: 14px;
+      padding: 9px 18px; background: #3498db; color: #fff;
+      border: none; border-radius: 8px; font-size: 13px;
       font-weight: 600; cursor: pointer; width: auto; transition: background .2s;
     }
     .btn-primary:hover { background: #2980b9; }
+    .btn-secondary {
+      padding: 9px 15px; background: #ecf0f1; color: #2c3e50;
+      border: none; border-radius: 8px; font-size: 13px;
+      font-weight: 600; cursor: pointer; width: auto; transition: background .2s;
+    }
+    .btn-secondary:hover { background: #dfe6e9; }
     .btn-export {
-      padding: 10px 22px; background: #27ae60; color: #fff;
-      border-radius: 8px; font-size: 14px; font-weight: 600;
-      text-decoration: none; display: flex; align-items: center; transition: background .2s;
+      padding: 9px 15px; background: #27ae60; color: #fff;
+      border-radius: 8px; font-size: 13px; font-weight: 600;
+      text-decoration: none; display: inline-flex; align-items: center; transition: background .2s;
     }
     .btn-export:hover { background: #219a52; }
 
-    /* ── Alert banner ── */
+    /* Alert banner */
     #alertBanner {
       display: none; background: #e67e22; color: #fff;
       padding: 12px 18px; border-radius: 10px; margin-bottom: 18px;
@@ -37,14 +44,14 @@
     }
     #alertBanner ul { margin: 6px 0 0 18px; font-weight: 400; font-size: 13px; line-height: 1.7; }
 
-    /* ── KPI cards ── */
+    /* KPI cards */
     .kpi-row {
       display: grid; grid-template-columns: repeat(4, 1fr);
       gap: 14px; margin-bottom: 20px;
     }
     .kpi-card {
       background: #fff; border-radius: 12px;
-      padding: 18px 22px; box-shadow: 0 2px 10px rgba(0,0,0,.07);
+      padding: 18px 20px; box-shadow: 0 2px 10px rgba(0,0,0,.07);
       border-left: 4px solid #3498db;
     }
     .kpi-card.kpi-pl   { border-left-color: #2ecc71; }
@@ -57,7 +64,7 @@
     .kpi-value.pos { color: #27ae60; }
     .kpi-value.neg { color: #e74c3c; }
 
-    /* ── Panel ── */
+    /* Panel */
     .panel {
       background: #fff; border-radius: 12px;
       box-shadow: 0 2px 10px rgba(0,0,0,.07);
@@ -69,7 +76,7 @@
       border-bottom: 2px solid #3498db; padding-bottom: 8px;
     }
 
-    /* ── Table ── */
+    /* Table */
     table { width: 100%; border-collapse: collapse; font-size: 14px; }
     th {
       text-align: left; padding: 11px 14px;
@@ -83,11 +90,18 @@
     tr:hover td { background: #f8fafc; }
 
     .sym-cell { font-weight: 700; font-size: 15px; }
+    .sym-link { color: #2c3e50; text-decoration: none; }
+    .sym-link:hover { color: #3498db; text-decoration: underline; }
     .pos { color: #27ae60; font-weight: 600; }
     .neg { color: #e74c3c; font-weight: 600; }
 
-    /* ── Row buttons ── */
-    .row-actions { display: flex; gap: 6px; }
+    /* Row buttons */
+    .row-actions { display: flex; gap: 6px; align-items: center; }
+    .btn-edit-row {
+      background: none; border: none; cursor: pointer;
+      font-size: 15px; padding: 4px 6px; border-radius: 5px; width: auto;
+    }
+    .btn-edit-row:hover { background: #eaf4fb; }
     .btn-sell-row {
       padding: 5px 12px; background: #e67e22; color: #fff;
       border: none; border-radius: 5px; font-size: 12px;
@@ -101,9 +115,9 @@
     }
     .btn-del-row:hover { background: #fdeaea; }
 
-    /* ── Loading / empty ── */
+    /* Loading / empty */
     .loading-cell, .empty-cell {
-      text-align: center; color: #bdc3c7; padding: 50px; font-size: 14px;
+      text-align: center; color: #95a5a6; padding: 40px; font-size: 14px;
     }
     .spinner-sm {
       display: inline-block; width: 14px; height: 14px;
@@ -113,7 +127,7 @@
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    /* ── Visualizations ── */
+    /* Visualizations */
     .viz-row {
       display: grid; grid-template-columns: 1fr 1.6fr;
       gap: 16px; margin-bottom: 20px;
@@ -122,23 +136,23 @@
     .chart-wrap { height: 270px; position: relative; }
     #heatmapContainer { position: relative; height: 270px; overflow: hidden; }
 
-    /* ── Modal ── */
+    /* Modal */
     .modal-overlay {
       position: fixed; inset: 0;
       background: rgba(0,0,0,.45);
       display: flex; align-items: center; justify-content: center;
-      z-index: 1000;
+      z-index: 1000; padding: 16px;
     }
     .modal-box {
       background: #fff; border-radius: 14px;
-      padding: 32px 36px; width: 100%; max-width: 400px;
+      padding: 28px 30px; width: 100%; max-width: 400px;
       box-shadow: 0 8px 40px rgba(0,0,0,.18);
     }
     .modal-box h2 {
-      margin: 0 0 22px; font-size: 18px; color: #2c3e50;
+      margin: 0 0 20px; font-size: 18px; color: #2c3e50;
       border-bottom: 2px solid #3498db; padding-bottom: 10px;
     }
-    .modal-form { display: flex; flex-direction: column; gap: 14px; margin-bottom: 22px; }
+    .modal-form { display: flex; flex-direction: column; gap: 14px; margin-bottom: 20px; }
     .fg { display: flex; flex-direction: column; gap: 5px; }
     .fg label {
       font-size: 11px; text-transform: uppercase; color: #7f8c8d;
@@ -146,20 +160,20 @@
     }
     .fg input {
       padding: 10px 14px; border: 1.5px solid #e0e0e0; border-radius: 8px;
-      font-size: 15px; background: #fafafa; box-sizing: border-box;
+      font-size: 15px; background: #fafafa;
       transition: border-color .2s, background .2s;
     }
     .fg input:focus { outline: none; border-color: #3498db; background: #fff; }
     .field-hint { font-size: 12px; color: #95a5a6; margin-top: 2px; min-height: 16px; }
     .modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
     .btn-cancel {
-      padding: 10px 20px; background: #ecf0f1; color: #555;
+      padding: 10px 18px; background: #ecf0f1; color: #555;
       border: none; border-radius: 8px; font-size: 14px;
       font-weight: 600; cursor: pointer; width: auto;
     }
     .btn-cancel:hover { background: #dfe6e9; }
     .btn-confirm {
-      padding: 10px 24px; background: #3498db; color: #fff;
+      padding: 10px 22px; background: #3498db; color: #fff;
       border: none; border-radius: 8px; font-size: 14px;
       font-weight: 600; cursor: pointer; width: auto; transition: background .2s;
     }
@@ -172,37 +186,25 @@
       .viz-row { grid-template-columns: 1fr; }
     }
     @media (max-width: 560px) {
-      .kpi-row { grid-template-columns: 1fr 1fr; }
-      table { font-size: 12px; }
-      th, td { padding: 8px 10px; }
+      .panel { padding: 14px; }
+      .kpi-value { font-size: 18px; }
     }
   </style>
 </head>
 <body>
-  <nav class="main-nav">
-    <ul>
-      <li><a href="{{ url_for('index') }}">Home</a></li>
-      <li><a href="{{ url_for('portfolio') }}">Portfolio</a></li>
-      <li><a href="{{ url_for('stock_analysis') }}">Stock Analysis</a></li>
-      <li><a href="{{ url_for('dcf') }}">Valor Intrínseco</a></li>
-      <li><a href="{{ url_for('transactions') }}">Histórico</a></li>
-      <li><a href="{{ url_for('alerts') }}">Alertas</a></li>
-      <li><a href="{{ url_for('comparator') }}">Comparador</a></li>
-      <li><a href="{{ url_for('chart_page') }}">Gráfico</a></li>
-      <li><a href="{{ url_for('watchlist') }}">Watchlist</a></li>
-    </ul>
-  </nav>
+  {% include '_nav.html' %}
 
   <div class="page">
-    <!-- Alert Banner -->
     <div id="alertBanner"></div>
 
-    <!-- Header -->
     <div class="page-header">
       <h1>Portfolio</h1>
       <div class="header-actions">
         <button class="btn-primary" id="btnAddStock">+ Adicionar Ação</button>
-        <a class="btn-export" href="/export/portfolio">⬇ Exportar CSV</a>
+        <button class="btn-secondary" type="button" onclick="refreshPortfolioPrices()">↻ Atualizar Preços</button>
+        <a class="btn-export" href="/export/portfolio">⬇ CSV</a>
+        <a class="btn-export" style="background:#2980b9" href="/api/backup">💾 Backup JSON</a>
+        <button class="btn-secondary" type="button" onclick="pmOpenRestoreModal()">📥 Restaurar</button>
       </div>
     </div>
 
@@ -228,28 +230,30 @@
 
     <!-- Portfolio Table -->
     <div class="panel">
-      <table id="portfolioTable">
-        <thead>
-          <tr>
-            <th>Ticker</th>
-            <th>Qtd.</th>
-            <th>P. Médio ($)</th>
-            <th>P. Atual ($)</th>
-            <th>Investido ($)</th>
-            <th>Ganho/Perda ($)</th>
-            <th>G/P (%)</th>
-            <th>% Port.</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody id="portfolioBody">
-          <tr>
-            <td colspan="9" class="loading-cell">
-              <span class="spinner-sm"></span>A carregar portfólio...
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="table-scroll">
+        <table id="portfolioTable">
+          <thead>
+            <tr>
+              <th>Ticker</th>
+              <th>Qtd.</th>
+              <th>P. Médio ($)</th>
+              <th>P. Atual ($)</th>
+              <th>Investido ($)</th>
+              <th>Ganho/Perda ($)</th>
+              <th>G/P (%)</th>
+              <th>% Port.</th>
+              <th>Ações</th>
+            </tr>
+          </thead>
+          <tbody id="portfolioBody">
+            <tr>
+              <td colspan="9" class="loading-cell">
+                <span class="spinner-sm"></span>A carregar portfólio...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <!-- Visualizations -->
@@ -272,11 +276,11 @@
       <div class="modal-form">
         <div class="fg">
           <label>Ticker</label>
-          <input id="mSym" placeholder="ex: AAPL" maxlength="10" autocomplete="off" />
+          <input id="mSym" placeholder="ex: AAPL" maxlength="15" autocomplete="off" />
         </div>
         <div class="fg">
           <label>Quantidade</label>
-          <input id="mQty" type="number" placeholder="ex: 10" min="0.001" step="any" />
+          <input id="mQty" type="number" placeholder="ex: 10" min="0.0001" step="any" />
         </div>
         <div class="fg">
           <label>Preço de Compra ($)</label>
@@ -291,6 +295,27 @@
     </div>
   </div>
 
+  <!-- Modal: Editar Posição -->
+  <div id="modalEdit" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <h2>Editar <span id="editSymLabel"></span></h2>
+      <div class="modal-form">
+        <div class="fg">
+          <label>Quantidade</label>
+          <input id="eQty" type="number" min="0.0001" step="any" />
+        </div>
+        <div class="fg">
+          <label>Preço Médio ($)</label>
+          <input id="ePrice" type="number" min="0.01" step="any" />
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-cancel" onclick="closeModal('modalEdit')">Cancelar</button>
+        <button class="btn-confirm" onclick="confirmEditStock()">Guardar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Vender Ação -->
   <div id="modalSell" class="modal-overlay" style="display:none">
     <div class="modal-box">
@@ -298,7 +323,7 @@
       <div class="modal-form">
         <div class="fg">
           <label>Quantidade a Vender</label>
-          <input id="sQty" type="number" placeholder="ex: 5" min="0.001" step="any" />
+          <input id="sQty" type="number" placeholder="ex: 5" min="0.0001" step="any" />
           <div class="field-hint" id="sMaxHint"></div>
         </div>
         <div class="fg">

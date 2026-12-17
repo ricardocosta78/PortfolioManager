@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Login — Portfolio Manager</title>
+  {% include '_head_meta.html' %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
   <style>
     body {
@@ -11,19 +12,25 @@
       justify-content: center;
       align-items: center;
       min-height: 100vh;
-      background: #f0f2f5;
+      background: linear-gradient(135deg, #2c3e50 0%, #34495e 100%);
       margin: 0;
+      padding: 16px;
     }
     .login-box {
       background: #fff;
-      padding: 40px;
-      border-radius: 10px;
-      box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+      padding: 36px 32px;
+      border-radius: 14px;
+      box-shadow: 0 12px 36px rgba(0,0,0,0.22);
       width: 100%;
-      max-width: 380px;
+      max-width: 390px;
+    }
+    .login-logo {
+      display: flex;
+      justify-content: center;
+      margin-bottom: 14px;
     }
     .login-box h1 {
-      margin: 0 0 8px;
+      margin: 0 0 6px;
       font-size: 24px;
       color: #2c3e50;
       text-align: center;
@@ -31,7 +38,7 @@
     .login-box p.subtitle {
       text-align: center;
       color: #7f8c8d;
-      margin: 0 0 28px;
+      margin: 0 0 24px;
       font-size: 14px;
     }
     .form-group {
@@ -46,16 +53,17 @@
     }
     .form-group input {
       width: 100%;
-      padding: 10px 12px;
-      border: 1px solid #ddd;
-      border-radius: 6px;
+      padding: 11px 12px;
+      border: 1.5px solid #dce1e6;
+      border-radius: 8px;
       font-size: 15px;
-      box-sizing: border-box;
-      transition: border-color 0.2s;
+      background: #fafafa;
+      transition: border-color 0.2s, background 0.2s;
     }
     .form-group input:focus {
       outline: none;
       border-color: #3498db;
+      background: #fff;
     }
     .remember {
       display: flex;
@@ -64,22 +72,25 @@
       font-size: 13px;
       color: #555;
       margin-bottom: 20px;
+      cursor: pointer;
     }
+    .remember input { width: auto; }
     .btn-login {
       width: 100%;
       padding: 12px;
       background: #3498db;
       color: #fff;
       border: none;
-      border-radius: 6px;
+      border-radius: 8px;
       font-size: 16px;
+      font-weight: 600;
       cursor: pointer;
       transition: background 0.2s;
     }
     .btn-login:hover { background: #2980b9; }
     .alert {
       padding: 10px 14px;
-      border-radius: 6px;
+      border-radius: 8px;
       margin-bottom: 16px;
       font-size: 14px;
     }
@@ -90,7 +101,10 @@
 </head>
 <body>
   <div class="login-box">
-    <h1>Portfolio Manager</h1>
+    <div class="login-logo">
+      <img src="{{ url_for('static', filename='icon.svg') }}" alt="PortfolioManager" width="52" height="52" />
+    </div>
+    <h1>PortfolioManager</h1>
     <p class="subtitle">Faz login para continuar</p>
 
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -100,16 +114,19 @@
     {% endwith %}
 
     <form method="POST" action="{{ url_for('login') }}">
+      {% if next_url %}
+        <input type="hidden" name="next" value="{{ next_url }}" />
+      {% endif %}
       <div class="form-group">
         <label for="username">Utilizador</label>
-        <input type="text" id="username" name="username" required autofocus />
+        <input type="text" id="username" name="username" required autofocus autocomplete="username" />
       </div>
       <div class="form-group">
         <label for="password">Palavra-passe</label>
-        <input type="password" id="password" name="password" required />
+        <input type="password" id="password" name="password" required autocomplete="current-password" />
       </div>
       <label class="remember">
-        <input type="checkbox" name="remember" /> Manter sessão
+        <input type="checkbox" name="remember" /> Manter sessão iniciada
       </label>
       <button type="submit" class="btn-login">Entrar</button>
     </form>

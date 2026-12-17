@@ -9,7 +9,7 @@ venv/
 env/
 .venv/
 
-# Flask
+# Flask & DB
 instance/
 *.db
 
@@ -17,11 +17,13 @@ instance/
 .DS_Store
 Thumbs.db
 
-# IDE
+# IDE / Agent configs
 .vscode/
 .idea/
+.claude/
 *.swp
 
 # Environment variables
 .env
 .env.*
+!.env.example
