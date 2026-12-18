@@ -150,6 +150,10 @@
     }
     .cf-cash-box .fg input { width: 105px; padding: 6px 9px; font-size: 13px; }
     .cf-table-scroll { max-height: 280px; overflow-y: auto; }
+    .tx-pagination {
+      display: flex; align-items: center; justify-content: center;
+      gap: 10px; flex-wrap: wrap; padding: 14px 8px 4px;
+    }
 
     .btn-del {
       background: none; border: none; color: #e74c3c;
@@ -392,6 +396,9 @@
   <script>
     let allTx = [];
     let actChart = null;
+    const TX_PAGE_SIZE = 50;
+    let txFiltered = [];
+    let txVisible = TX_PAGE_SIZE;
 
     function fmt(v) {
       return '$' + Math.abs(parseFloat(v)).toLocaleString('pt-PT', {
@@ -546,17 +553,37 @@
         </table>`;
     }
 
-    function renderTable(data) {
-      document.getElementById('txCount').textContent =
-        data.length ? `(${data.length} resultado${data.length !== 1 ? 's' : ''})` : '';
+    function showMoreTx() {
+      txVisible += TX_PAGE_SIZE;
+      renderTable(txFiltered, false);
+    }
 
-      if (!data.length) {
+    function showAllTx() {
+      txVisible = txFiltered.length;
+      renderTable(txFiltered, false);
+    }
+
+    function renderTable(data, resetPage = true) {
+      if (resetPage) {
+        txFiltered = data;
+        txVisible = TX_PAGE_SIZE;
+      }
+      const total = txFiltered.length;
+      const shown = Math.min(txVisible, total);
+      document.getElementById('txCount').textContent = total
+        ? (shown < total
+            ? `(${total} resultado${total !== 1 ? 's' : ''} — a mostrar ${shown})`
+            : `(${total} resultado${total !== 1 ? 's' : ''})`)
+        : '';
+
+      if (!total) {
         document.getElementById('tableContainer').innerHTML =
           '<div class="empty">Sem transações com os filtros selecionados.</div>';
         return;
       }
 
-      const rows = data.map(t => {
+      const slice = txFiltered.slice(0, txVisible);
+      const rows = slice.map(t => {
         const safeAction = t.action === 'compra' ? 'compra' : 'venda';
         return `
         <tr>
@@ -572,6 +599,14 @@
         </tr>`;
       }).join('');
 
+      const remaining = total - shown;
+      const paginationHtml = remaining > 0
+        ? `<div class="tx-pagination">
+             <button type="button" class="btn-filter" onclick="showMoreTx()">Mostrar mais ${Math.min(TX_PAGE_SIZE, remaining)} (restam ${remaining})</button>
+             <button type="button" class="btn-clear-f" onclick="showAllTx()">Mostrar todas (${total})</button>
+           </div>`
+        : '';
+
       document.getElementById('tableContainer').innerHTML = `
         <table style="min-width:580px">
           <thead>
@@ -581,7 +616,7 @@
             </tr>
           </thead>
           <tbody>${rows}</tbody>
-        </table>`;
+        </table>${paginationHtml}`;
     }
 
     function applyFilter() {

@@ -100,36 +100,115 @@ function updatePortfolioPercentages() {
 
     if (!rows.length && !tbody.querySelector('.loading-cell')) {
         tbody.innerHTML = '<tr><td colspan="9" class="empty-cell">Portfólio vazio. Clica em "+ Adicionar Ação" para começar.</td></tr>';
+        const cnt = document.getElementById('portfolioCount');
+        if (cnt) cnt.textContent = '';
+        updateSummaryCards();
+        updateChartFromTable();
+        return;
     }
 
     const totalInvestment = rows.reduce((acc, row) => {
         return acc + (parseFloat(row.cells[4].textContent) || 0);
     }, 0);
 
+    const totalCurrentVal = rows.reduce((acc, row) => {
+        const qty = parseFloat(row.cells[1].textContent) || 0;
+        const cp  = parseFloat(row.cells[3].textContent);
+        const inv = parseFloat(row.cells[4].textContent) || 0;
+        return acc + (!isNaN(cp) ? (qty * cp) : inv);
+    }, 0);
+
     rows.forEach(row => {
         const qty          = parseFloat(row.cells[1].textContent) || 0;
         const currentPrice = parseFloat(row.cells[3].textContent);
         const invested     = parseFloat(row.cells[4].textContent) || 0;
+        const curVal       = !isNaN(currentPrice) ? (qty * currentPrice) : invested;
 
         if (isNaN(currentPrice)) {
             row.cells[5].textContent = '—';
             row.cells[6].textContent = '—';
+            row.setAttribute('data-pl', '');
+            row.setAttribute('data-pl-pct', '');
         } else {
-            const currentValue = qty * currentPrice;
-            const pl           = currentValue - invested;
-            const plPct        = invested > 0 ? (pl / invested * 100) : 0;
+            const pl    = curVal - invested;
+            const plPct = invested > 0 ? (pl / invested * 100) : 0;
             row.cells[5].innerHTML = `<span class="${pl >= 0 ? 'pos' : 'neg'}">${pl >= 0 ? '+' : ''}${pl.toFixed(2)}</span>`;
             row.cells[6].innerHTML = `<span class="${plPct >= 0 ? 'pos' : 'neg'}">${plPct >= 0 ? '+' : ''}${plPct.toFixed(2)}%</span>`;
+            row.setAttribute('data-pl', String(pl));
+            row.setAttribute('data-pl-pct', String(plPct));
         }
 
-        const portPct = totalInvestment > 0 ? (invested / totalInvestment * 100) : 0;
+        const portPct = totalCurrentVal > 0
+            ? (curVal / totalCurrentVal * 100)
+            : (totalInvestment > 0 ? (invested / totalInvestment * 100) : 0);
         row.cells[7].textContent = portPct.toFixed(2) + '%';
+        row.setAttribute('data-weight', String(portPct));
+        row.setAttribute('data-invested', String(invested));
     });
 
     const totalCurrent = updateSummaryCards();
+    applyPortfolioFilterAndSort();
     updateChartFromTable();
     if (rows.length && !tbody.querySelector('.spinner-sm')) {
         updatePortfolioXirr(totalCurrent);
+    }
+}
+
+// ── Filter & Sort rows without removing them (keeps KPIs/charts accurate) ───
+function applyPortfolioFilterAndSort() {
+    const tbody = document.getElementById('portfolioBody');
+    const rows  = Array.from(tbody.querySelectorAll('tr[data-id]'));
+    if (!rows.length) return;
+
+    const searchEl = document.getElementById('portfolioSearch');
+    const sortEl   = document.getElementById('portfolioSort');
+    const countEl  = document.getElementById('portfolioCount');
+
+    const query  = searchEl ? searchEl.value.trim().toUpperCase() : '';
+    const sortBy = sortEl ? sortEl.value : 'weight_desc';
+
+    const numAttr = (row, attr, fallback) => {
+        const raw = row.getAttribute(attr);
+        if (raw === null || raw === '') return fallback;
+        const n = parseFloat(raw);
+        return isNaN(n) ? fallback : n;
+    };
+
+    rows.sort((a, b) => {
+        const symA = (a.getAttribute('data-symbol') || a.cells[0].textContent.trim()).toUpperCase();
+        const symB = (b.getAttribute('data-symbol') || b.cells[0].textContent.trim()).toUpperCase();
+        switch (sortBy) {
+            case 'symbol_asc':
+                return symA.localeCompare(symB);
+            case 'pl_pct_desc':
+                return numAttr(b, 'data-pl-pct', -1e12) - numAttr(a, 'data-pl-pct', -1e12);
+            case 'pl_pct_asc':
+                return numAttr(a, 'data-pl-pct', 1e12) - numAttr(b, 'data-pl-pct', 1e12);
+            case 'pl_desc':
+                return numAttr(b, 'data-pl', -1e12) - numAttr(a, 'data-pl', -1e12);
+            case 'invested_desc':
+                return numAttr(b, 'data-invested', 0) - numAttr(a, 'data-invested', 0);
+            case 'weight_desc':
+            default:
+                return numAttr(b, 'data-weight', 0) - numAttr(a, 'data-weight', 0);
+        }
+    });
+
+    const frag = document.createDocumentFragment();
+    let visible = 0;
+    rows.forEach(row => {
+        const sym = (row.getAttribute('data-symbol') || row.cells[0].textContent.trim()).toUpperCase();
+        const match = !query || sym.includes(query);
+        row.style.display = match ? '' : 'none';
+        if (match) visible++;
+        frag.appendChild(row);
+    });
+    tbody.appendChild(frag);
+
+    if (countEl) {
+        countEl.textContent = query
+            ? `${visible} de ${rows.length} posições`
+            : `${rows.length} posiç${rows.length === 1 ? 'ão' : 'ões'}`;
     }
 }
 
@@ -205,6 +284,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const el = document.getElementById(id);
         if (el) el.addEventListener('click', e => { if (e.target === e.currentTarget) closeModal(id); });
     });
+
+    const pSearch = document.getElementById('portfolioSearch');
+    if (pSearch) pSearch.addEventListener('input', applyPortfolioFilterAndSort);
+    const pSort = document.getElementById('portfolioSort');
+    if (pSort) pSort.addEventListener('change', applyPortfolioFilterAndSort);
 
     loadPortfolio();
     checkPriceAlerts();
@@ -448,16 +532,36 @@ async function getCurrentPrice(symbol) {
     }
 }
 
+// ── Fetch prices in a single batch request ──────────────────────────────────
+async function getPricesBatch(symbols) {
+    if (!symbols || !symbols.length) return {};
+    try {
+        const r = await apiFetch('/api/prices_batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({symbols})
+        });
+        if (!r.ok) return {};
+        const d = await r.json();
+        return (d && typeof d === 'object' && !d.error) ? d : {};
+    } catch {
+        return {};
+    }
+}
+
 // ── Refresh live prices without reloading ────────────────────────────────────
 async function refreshPortfolioPrices() {
     const rows = Array.from(document.querySelectorAll('#portfolioBody tr[data-id]'));
     if (!rows.length) return;
     rows.forEach(row => { row.cells[3].innerHTML = '<span class="spinner-sm"></span>'; });
-    await Promise.all(rows.map(async row => {
-        const sym = row.getAttribute('data-symbol') || row.cells[0].textContent.trim();
-        const price = await getCurrentPrice(sym);
-        row.cells[3].textContent = price != null ? price.toFixed(2) : '—';
-    }));
+    const symbols = rows.map(r => (r.getAttribute('data-symbol') || r.cells[0].textContent.trim()).toUpperCase());
+    const prices = await getPricesBatch(symbols);
+    rows.forEach(row => {
+        const sym = (row.getAttribute('data-symbol') || row.cells[0].textContent.trim()).toUpperCase();
+        const price = prices[sym];
+        row.cells[3].textContent = (price !== null && price !== undefined && !isNaN(price)) ? parseFloat(price).toFixed(2) : '—';
+    });
+    _lastXirrVal = null;
     updatePortfolioPercentages();
 }
 
@@ -487,13 +591,17 @@ async function loadPortfolio() {
             row.innerHTML = buildRowHtml(sym, stock.quantity, stock.purchase_price, '<span class="spinner-sm"></span>', total);
         }
 
-        await Promise.all(data.map(async stock => {
-            const price = await getCurrentPrice(stock.symbol);
+        const symbols = data.map(s => s.symbol.toUpperCase());
+        const prices = await getPricesBatch(symbols);
+        for (const stock of data) {
+            const sym = stock.symbol.toUpperCase();
+            const price = prices[sym];
             const row   = tbody.querySelector(`tr[data-id="${stock.id}"]`);
-            if (!row) return;
-            row.cells[3].textContent = price != null ? price.toFixed(2) : '—';
-        }));
+            if (!row) continue;
+            row.cells[3].textContent = (price !== null && price !== undefined && !isNaN(price)) ? parseFloat(price).toFixed(2) : '—';
+        }
 
+        _lastXirrVal = null;
         updatePortfolioPercentages();
     } catch (err) {
         tbody.innerHTML = `<tr><td colspan="9" class="empty-cell" style="color:#e74c3c">Erro ao carregar portfólio: ${escapeHtml(err.message)}</td></tr>`;

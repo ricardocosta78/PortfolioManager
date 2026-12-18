@@ -582,6 +582,23 @@ def get_price():
         return jsonify({'error': 'Não foi possível obter o preço neste momento.'}), 503
 
 
+@app.route('/api/prices_batch', methods=['POST'])
+@login_required
+def prices_batch():
+    data = get_json_body()
+    raw = data.get('symbols')
+    if not isinstance(raw, list):
+        return jsonify({'error': 'Lista de símbolos inválida.'}), 400
+    symbols = list(dict.fromkeys(s for s in (clean_symbol(x) for x in raw) if s))[:150]
+    if not symbols:
+        return jsonify({})
+    prices = _fetch_prices_parallel(symbols)
+    return jsonify({
+        sym: (round(float(p), 4) if p is not None else None)
+        for sym, p in prices.items()
+    })
+
+
 # ── APIs de Portfólio ────────────────────────────────────────────────────────
 
 @app.route('/add_stock', methods=['POST'])

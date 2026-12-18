@@ -117,6 +117,26 @@
     }
     .btn-del-row:hover { background: #fdeaea; }
 
+    /* Portfolio filter/sort toolbar */
+    .portfolio-toolbar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .portfolio-toolbar input {
+      padding: 8px 13px; border: 1.5px solid #dce1e6; border-radius: 8px;
+      font-size: 13px; width: 210px; text-transform: uppercase;
+      background: #fafafa; transition: border-color .2s;
+    }
+    .portfolio-toolbar input:focus { outline: none; border-color: #3498db; background: #fff; }
+    .portfolio-toolbar select {
+      padding: 8px 12px; border: 1.5px solid #dce1e6; border-radius: 8px;
+      font-size: 13px; background: #fafafa; color: #2c3e50; cursor: pointer;
+    }
+    .portfolio-toolbar select:focus { outline: none; border-color: #3498db; background: #fff; }
+    .portfolio-count {
+      margin-left: auto; font-size: 12px; font-weight: 600; color: #7f8c8d;
+    }
+
     /* Loading / empty */
     .loading-cell, .empty-cell {
       text-align: center; color: #95a5a6; padding: 40px; font-size: 14px;
@@ -190,6 +210,9 @@
     @media (max-width: 560px) {
       .panel { padding: 14px; }
       .kpi-value { font-size: 18px; }
+      .portfolio-toolbar input,
+      .portfolio-toolbar select { width: 100%; }
+      .portfolio-count { margin-left: 0; }
     }
   </style>
 </head>
@@ -238,6 +261,18 @@
 
     <!-- Portfolio Table -->
     <div class="panel">
+      <div class="portfolio-toolbar">
+        <input id="portfolioSearch" type="text" placeholder="Filtrar por ticker (ex: NVDA)..." maxlength="15" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" />
+        <select id="portfolioSort" aria-label="Ordenar portfólio">
+          <option value="weight_desc">Peso % Portfólio (Maior → Menor)</option>
+          <option value="symbol_asc">Ticker (A → Z)</option>
+          <option value="pl_pct_desc">Rentabilidade % (Maior → Menor)</option>
+          <option value="pl_pct_asc">Rentabilidade % (Menor → Maior)</option>
+          <option value="pl_desc">Ganho / Perda $ (Maior → Menor)</option>
+          <option value="invested_desc">Investido $ (Maior → Menor)</option>
+        </select>
+        <span id="portfolioCount" class="portfolio-count"></span>
+      </div>
       <div class="table-scroll">
         <table id="portfolioTable">
           <thead>
