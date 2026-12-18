@@ -9,6 +9,7 @@ pandas>=2.2
 curl_cffi>=0.7
 requests>=2.32
 certifi>=2024.7.4
+beautifulsoup4>=4.12
 peewee>=4.0
 websockets>=13.0
 gunicorn>=23.0

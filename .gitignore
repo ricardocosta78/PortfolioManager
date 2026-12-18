@@ -12,6 +12,7 @@ env/
 # Flask & DB
 instance/
 *.db
+portfoliomanager-backup-*.json
 
 # OS
 .DS_Store

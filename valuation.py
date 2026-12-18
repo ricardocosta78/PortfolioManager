@@ -52,7 +52,7 @@ def get_yahoo_growth(ticker, growth_df=None, info=None):
                 return rate
 
         info_data = info or {}
-        for key in ('revenueGrowth', 'earningsGrowth', 'earningsQuarterlyGrowth'):
+        for key in ('_finviz_growth_5y', 'revenueGrowth', 'earningsGrowth', 'earningsQuarterlyGrowth'):
             rate = _clean_float(info_data.get(key))
             if rate is not None:
                 return rate

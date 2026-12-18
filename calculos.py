@@ -99,7 +99,7 @@ def _extract_dividend_yield(info):
 def calculate_stock_metrics(symbol):
     info, is_partial = fetch_ticker_info(symbol)
 
-    stmts = fetch_financial_statements(symbol) if not is_partial else {}
+    stmts = fetch_financial_statements(symbol)
     fs = stmts.get('financials', pd.DataFrame()).T if not stmts.get('financials', pd.DataFrame()).empty else pd.DataFrame()
     fb = stmts.get('balance_sheet', pd.DataFrame()).T if not stmts.get('balance_sheet', pd.DataFrame()).empty else pd.DataFrame()
     fc = stmts.get('cashflow', pd.DataFrame()).T if not stmts.get('cashflow', pd.DataFrame()).empty else pd.DataFrame()
@@ -136,6 +136,8 @@ def calculate_stock_metrics(symbol):
     roce = safe_div(ebit, invested_capital)
     tax_eff = safe_div((ebit - net_income), ebit) if (ebit is not None and net_income is not None) else None
     roic = safe_div(operating_income * (1 - tax_eff), invested_capital) if (operating_income is not None and tax_eff is not None) else None
+    if roic is None:
+        roic = clean_num(info.get('_finviz_roic'))
 
     # Zmijewski
     zm_a = safe_div(net_income, total_assets)
