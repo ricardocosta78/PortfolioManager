@@ -271,6 +271,9 @@ function renderResults(d) {
 // ── Enter key + URL (?symbol= ou #TICKER) auto-run ───────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
     updateSliderLabels();
+    if (typeof pmAttachTickerAutocomplete === 'function') {
+        pmAttachTickerAutocomplete('tickerInput', () => runValuation());
+    }
     document.getElementById('tickerInput').addEventListener('keydown', e => {
         if (e.key === 'Enter') runValuation();
     });

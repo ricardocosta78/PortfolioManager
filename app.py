@@ -14,8 +14,16 @@ from flask import Flask, Response, flash, jsonify, redirect, render_template, re
 from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import check_password_hash, generate_password_hash
-import yfinance as yf
 
+# Importar market_data primeiro para configurar SSL_CERT_FILE/cache do yfinance no Render
+from market_data import (
+    MarketDataUnavailableError,
+    SymbolNotFoundError,
+    fetch_history_df,
+    fetch_latest_price,
+    fetch_ticker_info,
+    search_yahoo_symbols,
+)
 from calculos import calculate_stock_metrics
 from valuation import calculate_stock_valuation
 
@@ -175,28 +183,15 @@ def is_safe_next_url(target):
 
 
 def _fetch_latest_price(symbol):
-    """Obtém o último preço de fecho com cache de 60s."""
-    now = time.time()
-    cached = _PRICE_CACHE.get(('price', symbol))
-    if cached and (now - cached[1]) < _PRICE_TTL:
-        return cached[0]
-    try:
-        hist = yf.Ticker(symbol).history(period='5d')
-        if hist is not None and not hist.empty:
-            val = float(hist['Close'].dropna().iloc[-1])
-            if not math.isnan(val):
-                _PRICE_CACHE[('price', symbol)] = (val, now)
-                return val
-    except Exception:
-        pass
-    return None
+    """Obtém o último preço de fecho via camada resiliente (cache 60s, sem crumb)."""
+    return fetch_latest_price(symbol)
 
 
 def _fetch_prices_parallel(symbols):
     unique = list(dict.fromkeys(symbols))
     if not unique:
         return {}
-    workers = min(6, len(unique))
+    workers = min(3, len(unique))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(_fetch_latest_price, unique))
     return dict(zip(unique, results))
@@ -327,6 +322,17 @@ def alerts():
     return render_template('alerts.html')
 
 
+# ── API de Pesquisa / Autocomplete de Tickers ────────────────────────────────
+
+@app.route('/api/search', methods=['GET'])
+@login_required
+def search_tickers():
+    q = request.args.get('q', '').strip()
+    if len(q) < 1:
+        return jsonify([])
+    return jsonify(search_yahoo_symbols(q, limit=8))
+
+
 # ── APIs de Avaliação e Análise ──────────────────────────────────────────────
 
 @app.route('/api/calculate_valuation', methods=['POST'])
@@ -348,9 +354,15 @@ def calculate_valuation():
     try:
         result = calculate_stock_valuation(ticker, **overrides)
         return jsonify(result)
+    except SymbolNotFoundError as e:
+        return jsonify({'error': str(e)}), 404
+    except MarketDataUnavailableError as e:
+        app.logger.warning("DCF indisponível para %s: %s", ticker, e)
+        return jsonify({'error': str(e)}), 503
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     except Exception as e:
+        app.logger.exception("Erro no cálculo DCF para %s", ticker)
         return jsonify({'error': f'Erro no cálculo DCF: {e}'}), 500
 
 
@@ -365,9 +377,15 @@ def stock_info():
     try:
         stock_data = calculate_stock_metrics(symbol)
         return jsonify(stock_data)
+    except SymbolNotFoundError as e:
+        return jsonify({'error': str(e)}), 404
+    except MarketDataUnavailableError as e:
+        app.logger.warning("Análise indisponível para %s: %s", symbol, e)
+        return jsonify({'error': str(e)}), 503
     except ValueError as e:
         return jsonify({'error': str(e)}), 404
     except Exception as e:
+        app.logger.exception("Erro ao analisar %s", symbol)
         return jsonify({'error': f'Erro ao analisar {symbol}: {e}'}), 500
 
 
@@ -379,10 +397,23 @@ def get_price():
     if not symbol:
         return jsonify({'error': 'Símbolo inválido ou em falta.'}), 400
 
-    price = _fetch_latest_price(symbol)
-    if price is None:
-        return jsonify({'error': 'Não foi possível obter o preço. Verifica o símbolo da ação.'}), 404
-    return jsonify({'price': price})
+    try:
+        hist, meta = fetch_history_df(symbol, period='5d', interval='1d')
+        price = meta.get('regularMarketPrice')
+        if price is None and hist is not None and not hist.empty:
+            closes = hist['Close'].dropna()
+            if not closes.empty:
+                price = float(closes.iloc[-1])
+        if price is None:
+            return jsonify({'error': f"Sem cotação disponível para '{symbol}'."}), 404
+        return jsonify({'price': float(price)})
+    except SymbolNotFoundError as e:
+        return jsonify({'error': str(e)}), 404
+    except MarketDataUnavailableError as e:
+        return jsonify({'error': str(e)}), 503
+    except Exception as e:
+        app.logger.warning("Erro em /get_price para %s: %s", symbol, e)
+        return jsonify({'error': 'Não foi possível obter o preço neste momento.'}), 503
 
 
 # ── APIs de Portfólio ────────────────────────────────────────────────────────
@@ -647,22 +678,27 @@ def _fetch_watchlist_item(sym):
     if cached and (now - cached[1]) < _PRICE_TTL:
         return sym, cached[0]
     try:
-        tk = yf.Ticker(sym)
-        info = tk.info or {}
-        hist = tk.history(period='5d')
+        hist, meta = fetch_history_df(sym, period='5d', interval='1d')
         closes = hist['Close'].dropna() if hist is not None and not hist.empty else []
-        prev = float(closes.iloc[-2]) if len(closes) >= 2 else None
-        price = float(closes.iloc[-1]) if len(closes) >= 1 else None
-        chg_pct = round((price - prev) / prev * 100, 2) if (price is not None and prev) else None
+        prev = float(closes.iloc[-2]) if len(closes) >= 2 else meta.get('chartPreviousClose')
+        price = meta.get('regularMarketPrice') or (float(closes.iloc[-1]) if len(closes) >= 1 else None)
+        chg_pct = round((float(price) - float(prev)) / float(prev) * 100, 2) if (price is not None and prev) else None
+
+        info = {}
+        try:
+            info, _ = fetch_ticker_info(sym)
+        except Exception:
+            info = {}
+
         data = {
-            'price': round(price, 2) if price is not None else None,
+            'price': round(float(price), 2) if price is not None else None,
             'chg_pct': chg_pct,
             'market_cap': info.get('marketCap'),
             'pe': info.get('trailingPE'),
-            'week52_high': info.get('fiftyTwoWeekHigh'),
-            'week52_low': info.get('fiftyTwoWeekLow'),
-            'volume': info.get('regularMarketVolume'),
-            'name': info.get('longName') or info.get('shortName') or sym,
+            'week52_high': info.get('fiftyTwoWeekHigh') or meta.get('fiftyTwoWeekHigh'),
+            'week52_low': info.get('fiftyTwoWeekLow') or meta.get('fiftyTwoWeekLow'),
+            'volume': info.get('regularMarketVolume') or meta.get('regularMarketVolume'),
+            'name': info.get('longName') or info.get('shortName') or meta.get('longName') or meta.get('shortName') or sym,
         }
         _PRICE_CACHE[('wl', sym)] = (data, now)
         return sym, data
@@ -681,7 +717,7 @@ def watchlist_prices():
     if not symbols:
         return jsonify({})
 
-    workers = min(6, len(symbols))
+    workers = min(3, len(symbols))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         pairs = list(pool.map(_fetch_watchlist_item, symbols))
     return jsonify(dict(pairs))
@@ -707,12 +743,10 @@ def get_history():
     interval = '1h' if period == '1w' else '1d'
 
     try:
-        tk = yf.Ticker(symbol)
-        hist = tk.history(period=yf_period, interval=interval)
+        hist, meta = fetch_history_df(symbol, period=yf_period, interval=interval)
         if hist is None or hist.empty:
             return jsonify({'error': f'Sem dados para {symbol}.'}), 404
 
-        info = tk.info or {}
         closes = [float(v) for v in hist['Close'].tolist()]
 
         def ma(values, n):
@@ -726,27 +760,32 @@ def get_history():
         else:
             dates = [str(d.date()) if hasattr(d, 'date') else str(d)[:10] for d in hist.index]
 
-        cur_price = info.get('currentPrice') or info.get('regularMarketPrice') or round(closes[-1], 2)
+        cur_price = meta.get('regularMarketPrice') or round(closes[-1], 2)
         payload = {
             'symbol': symbol,
-            'name': info.get('longName') or info.get('shortName') or symbol,
-            'currency': info.get('currency', 'USD'),
+            'name': meta.get('longName') or meta.get('shortName') or symbol,
+            'currency': meta.get('currency', 'USD'),
             'period': period,
             'dates': dates,
             'close': [round(v, 4) for v in closes],
-            'open': [round(float(v), 4) for v in hist['Open'].tolist()],
-            'high': [round(float(v), 4) for v in hist['High'].tolist()],
-            'low': [round(float(v), 4) for v in hist['Low'].tolist()],
-            'volume': [int(v) if not math.isnan(v) else 0 for v in hist['Volume'].tolist()],
+            'open': [round(float(v), 4) if v is not None and not math.isnan(v) else None for v in hist['Open'].tolist()],
+            'high': [round(float(v), 4) if v is not None and not math.isnan(v) else None for v in hist['High'].tolist()],
+            'low': [round(float(v), 4) if v is not None and not math.isnan(v) else None for v in hist['Low'].tolist()],
+            'volume': [int(v) if v is not None and not math.isnan(v) else 0 for v in hist['Volume'].tolist()],
             'ma50': ma(closes, 50),
             'ma200': ma(closes, 200),
-            'week52_high': info.get('fiftyTwoWeekHigh'),
-            'week52_low': info.get('fiftyTwoWeekLow'),
+            'week52_high': meta.get('fiftyTwoWeekHigh'),
+            'week52_low': meta.get('fiftyTwoWeekLow'),
             'current_price': round(float(cur_price), 2),
             'chg': round((closes[-1] - closes[0]) / closes[0] * 100, 2) if closes and closes[0] else 0.0,
         }
         return jsonify(payload)
+    except SymbolNotFoundError as e:
+        return jsonify({'error': str(e)}), 404
+    except MarketDataUnavailableError as e:
+        return jsonify({'error': str(e)}), 503
     except Exception as e:
+        app.logger.exception("Erro em /api/history para %s", symbol)
         return jsonify({'error': str(e)}), 500
 
 
@@ -754,9 +793,8 @@ def get_history():
 
 def _fetch_compare_item(sym):
     try:
-        tk = yf.Ticker(sym)
-        info = tk.info or {}
-        hist = tk.history(period='1y')
+        info, _ = fetch_ticker_info(sym)
+        hist, _ = fetch_history_df(sym, period='1y', interval='1d')
 
         def g(key, default=None):
             v = info.get(key)

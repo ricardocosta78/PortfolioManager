@@ -121,7 +121,7 @@
         <div class="add-row">
           <div class="fg" id="fgSym">
             <label>Ticker</label>
-            <input id="wSym" placeholder="ex: MSFT" maxlength="15" />
+            <input id="wSym" placeholder="ex: NVDA" maxlength="15" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" />
           </div>
           <div class="fg" id="fgNote">
             <label>Nota (opcional)</label>
@@ -318,6 +318,9 @@
 
       document.addEventListener('DOMContentLoaded', () => {
         loadWatchlist();
+        if (typeof pmAttachTickerAutocomplete === 'function') {
+          pmAttachTickerAutocomplete('wSym', () => document.getElementById('wNote').focus());
+        }
         document.getElementById('wSym').addEventListener('keydown', e => {
           if (e.key === 'Enter') document.getElementById('wNote').focus();
         });

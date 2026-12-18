@@ -1,8 +1,14 @@
 import math
 import time
-from datetime import datetime, timedelta
 import pandas as pd
-import yfinance as yf
+
+from market_data import (
+    MarketDataUnavailableError,
+    SymbolNotFoundError,
+    fetch_financial_statements,
+    fetch_history_df,
+    fetch_ticker_info,
+)
 
 # Cache em memória para taxas de mercado (^TNX e ^GSPC) com TTL de 1 hora
 _MACRO_CACHE = {}
@@ -36,19 +42,16 @@ def _first_valid_row(df, names, default=None):
     return default
 
 
-def get_yahoo_growth(ticker, stock=None, info=None):
+def get_yahoo_growth(ticker, growth_df=None, info=None):
     """Obtém a taxa de crescimento projetada a 5 anos da tabela de analistas do Yahoo Finance."""
     try:
-        tk = stock or yf.Ticker(ticker)
-
-        growth_df = tk.growth_estimates
         if growth_df is not None and not growth_df.empty and '+5y' in growth_df.index:
             val = growth_df.loc['+5y']
             rate = _clean_float(val.iloc[0] if hasattr(val, 'iloc') else val)
             if rate is not None:
                 return rate
 
-        info_data = info if info is not None else (tk.info or {})
+        info_data = info or {}
         for key in ('revenueGrowth', 'earningsGrowth', 'earningsQuarterlyGrowth'):
             rate = _clean_float(info_data.get(key))
             if rate is not None:
@@ -59,16 +62,17 @@ def get_yahoo_growth(ticker, stock=None, info=None):
 
 
 def get_stock_data(ticker):
-    try:
-        stock = yf.Ticker(ticker)
-        info = stock.info or {}
-        financials = stock.financials
-        cash_flow = stock.cashflow
-        balance_sheet = stock.balance_sheet
-        cash_flow_quarterly = stock.quarterly_cashflow
-        return stock, info, financials, cash_flow, balance_sheet, cash_flow_quarterly
-    except Exception:
-        return None, None, None, None, None, None
+    info, is_partial = fetch_ticker_info(ticker)
+    stmts = fetch_financial_statements(ticker)
+    return (
+        info,
+        is_partial,
+        stmts.get('financials', pd.DataFrame()),
+        stmts.get('cashflow', pd.DataFrame()),
+        stmts.get('balance_sheet', pd.DataFrame()),
+        stmts.get('quarterly_cashflow', pd.DataFrame()),
+        stmts.get('growth_estimates', pd.DataFrame()),
+    )
 
 
 def get_risk_free_rate():
@@ -79,13 +83,12 @@ def get_risk_free_rate():
         return cached[0]
 
     try:
-        tnx = yf.Ticker('^TNX')
-        hist = tnx.history(period='5d')
-        rate = None
-        if hist is not None and not hist.empty:
+        hist, meta = fetch_history_df('^TNX', period='5d', interval='1d')
+        rate = _clean_float(meta.get('regularMarketPrice'))
+        if rate is None and hist is not None and not hist.empty:
             rate = _clean_float(hist['Close'].dropna().iloc[-1])
         if rate is None:
-            rate = _clean_float((tnx.info or {}).get('previousClose'))
+            rate = _clean_float(meta.get('previousClose') or meta.get('chartPreviousClose'))
         if rate is not None and rate > 0:
             val = rate / 100.0
             _MACRO_CACHE['rf'] = (val, now)
@@ -103,10 +106,7 @@ def get_market_return():
         return cached[0]
 
     try:
-        end_date = datetime.now()
-        start_date = end_date - timedelta(days=10 * 365)
-        sp500 = yf.Ticker('^GSPC')
-        hist = sp500.history(start=start_date, end=end_date)
+        hist, _ = fetch_history_df('^GSPC', period='10y', interval='1d')
         if hist is not None and not hist.empty:
             annual_returns = hist['Close'].resample('YE').last().pct_change().dropna()
             avg_return = _clean_float(annual_returns.mean())
@@ -283,18 +283,17 @@ def calculate_dcf(info, cash_flow_quarterly, cash_flow_annual, wacc, growth_rate
 def calculate_stock_valuation(ticker, market_return=None, growth_rate=None, terminal_growth_rate=None):
     ticker = (ticker or '').strip().upper()
     if not ticker:
-        raise ValueError("Ticker em falta.")
+        raise SymbolNotFoundError("Ticker em falta.")
 
-    stock, info, financials, cash_flow, balance_sheet, cash_flow_quarterly = get_stock_data(ticker)
-    if not info or (
-        info.get('currentPrice') is None
-        and info.get('regularMarketPrice') is None
-        and info.get('marketCap') is None
-    ):
-        raise ValueError(f"Não foi possível obter dados para '{ticker}'. Verifica o símbolo.")
+    info, is_partial, financials, cash_flow, balance_sheet, cash_flow_quarterly, growth_df = get_stock_data(ticker)
+    if is_partial and info.get('marketCap') is None and (cash_flow_quarterly is None or cash_flow_quarterly.empty) and (cash_flow is None or cash_flow.empty):
+        raise MarketDataUnavailableError(
+            f"O ativo '{ticker}' existe, mas o Yahoo Finance limitou temporariamente as demonstrações financeiras "
+            "necessárias para o cálculo DCF neste servidor. Tenta novamente dentro de alguns instantes."
+        )
 
     if growth_rate is None:
-        auto_growth = get_yahoo_growth(ticker, stock=stock, info=info)
+        auto_growth = get_yahoo_growth(ticker, growth_df=growth_df, info=info)
         growth_rate = auto_growth if auto_growth is not None else 0.03
     else:
         growth_rate = _clean_float(growth_rate, default=0.03)

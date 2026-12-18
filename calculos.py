@@ -1,6 +1,11 @@
 import math
 import pandas as pd
-import yfinance as yf
+
+from market_data import (
+    fetch_financial_statements,
+    fetch_history_df,
+    fetch_ticker_info,
+)
 
 
 def clean_num(value):
@@ -92,31 +97,12 @@ def _extract_dividend_yield(info):
 
 
 def calculate_stock_metrics(symbol):
-    stock = yf.Ticker(symbol)
-    info = stock.info or {}
+    info, is_partial = fetch_ticker_info(symbol)
 
-    if not info or (
-        info.get('regularMarketPrice') is None
-        and info.get('currentPrice') is None
-        and info.get('shortName') is None
-        and info.get('longName') is None
-    ):
-        raise ValueError(f"Símbolo '{symbol}' não encontrado ou sem dados no Yahoo Finance.")
-
-    try:
-        fs = stock.financials.T if stock.financials is not None and not stock.financials.empty else pd.DataFrame()
-    except Exception:
-        fs = pd.DataFrame()
-
-    try:
-        fb = stock.balance_sheet.T if stock.balance_sheet is not None and not stock.balance_sheet.empty else pd.DataFrame()
-    except Exception:
-        fb = pd.DataFrame()
-
-    try:
-        fc = stock.cashflow.T if stock.cashflow is not None and not stock.cashflow.empty else pd.DataFrame()
-    except Exception:
-        fc = pd.DataFrame()
+    stmts = fetch_financial_statements(symbol) if not is_partial else {}
+    fs = stmts.get('financials', pd.DataFrame()).T if not stmts.get('financials', pd.DataFrame()).empty else pd.DataFrame()
+    fb = stmts.get('balance_sheet', pd.DataFrame()).T if not stmts.get('balance_sheet', pd.DataFrame()).empty else pd.DataFrame()
+    fc = stmts.get('cashflow', pd.DataFrame()).T if not stmts.get('cashflow', pd.DataFrame()).empty else pd.DataFrame()
 
     # Métricas financeiras base (com fallbacks seguros)
     ebit = get_df_val(fs, ['EBIT', 'Operating Income'])
@@ -226,7 +212,7 @@ def calculate_stock_metrics(symbol):
     # Indicadores técnicos (1 ano)
     rsi = sma50 = sma200 = macd = signal = kairi = None
     try:
-        data = stock.history(period='1y')
+        data, _ = fetch_history_df(symbol, period='1y', interval='1d')
         if data is not None and not data.empty and 'Close' in data.columns:
             close = data['Close'].dropna()
             if len(close) >= 2:
@@ -327,4 +313,9 @@ def calculate_stock_metrics(symbol):
         'sma200': sma200,
         'kairi': kairi,
         'signal': signal,
+        'partial_data': is_partial,
+        'notice': (
+            'O Yahoo Finance limitou temporariamente os dados fundamentais neste servidor; '
+            'a mostrar cotação e indicadores técnicos.'
+        ) if is_partial else None,
     }

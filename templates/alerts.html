@@ -115,7 +115,7 @@
         <div class="form-row">
           <div class="form-group">
             <label>Ticker</label>
-            <input type="text" id="alertSymbol" placeholder="ex: AAPL" maxlength="15" style="text-transform:uppercase" />
+            <input type="text" id="alertSymbol" placeholder="ex: NVDA" maxlength="15" style="text-transform:uppercase" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" />
           </div>
           <div class="form-group">
             <label>Preço Alvo ($)</label>
@@ -247,6 +247,9 @@
       document.addEventListener('DOMContentLoaded', () => {
         loadAlerts();
         checkAlerts();
+        if (typeof pmAttachTickerAutocomplete === 'function') {
+          pmAttachTickerAutocomplete('alertSymbol', () => document.getElementById('alertPrice').focus());
+        }
         document.getElementById('alertSymbol').addEventListener('keydown', e => {
           if (e.key === 'Enter') document.getElementById('alertPrice').focus();
         });

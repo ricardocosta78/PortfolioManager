@@ -218,7 +218,7 @@
       <div class="dash-header">
         <h1>Dashboard</h1>
         <div class="quick-search">
-          <input id="quickTicker" placeholder="Pesquisar ticker (ex: AAPL)" maxlength="15" />
+          <input id="quickTicker" placeholder="Pesquisar ticker (ex: NVDA)" maxlength="15" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" />
           <button type="button" class="qs-btn" onclick="quickGo('analysis')">🔍 Análise</button>
           <button type="button" class="qs-btn chart" onclick="quickGo('chart')">📈 Gráfico</button>
           <button type="button" class="qs-btn dcf" onclick="quickGo('dcf')">💡 DCF</button>
@@ -545,6 +545,9 @@
       document.addEventListener('DOMContentLoaded', () => {
         loadDashboard();
         checkDashboardAlerts();
+        if (typeof pmAttachTickerAutocomplete === 'function') {
+          pmAttachTickerAutocomplete('quickTicker', () => quickGo('analysis'));
+        }
         document.getElementById('quickTicker').addEventListener('keydown', e => {
           if (e.key === 'Enter') quickGo('analysis');
         });

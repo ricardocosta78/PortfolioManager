@@ -103,6 +103,11 @@ function closeModal(id) { document.getElementById(id).style.display = 'none'; }
 
 // ── Init listeners ────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
+    if (typeof pmAttachTickerAutocomplete === 'function') {
+        pmAttachTickerAutocomplete('mSym', () => {
+            document.getElementById('mSym').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        });
+    }
     document.getElementById('btnAddStock').addEventListener('click', () => {
         document.getElementById('mSym').value   = '';
         document.getElementById('mQty').value   = '';

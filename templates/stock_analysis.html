@@ -160,13 +160,16 @@
     <div class="container">
       <div id="content">
         <div class="sa-search-card">
-          <input type="text" id="tickerInput" placeholder="Ticker (ex: AAPL)" maxlength="15" />
+          <input type="text" id="tickerInput" placeholder="Ticker ou empresa (ex: NVDA)" maxlength="15" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" />
           <button class="sa-btn" onclick="fetchStockAnalysis()">Analisar</button>
           <div id="loadingInline" style="display:none;font-size:13px;color:#95a5a6">
             <span style="display:inline-block;width:14px;height:14px;border:2px solid #ddd;border-top-color:#3498db;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle;margin-right:6px"></span>
             A obter dados...
           </div>
         </div>
+
+        <div id="analysisError" class="pm-error-banner"></div>
+        <div id="analysisNotice" class="pm-notice-banner"></div>
 
         <div id="quickActions">
           <a id="qaChart" href="#" class="qa-btn qa-chart">📈 Gráfico</a>
@@ -365,10 +368,26 @@
 
       let miniChartInst = null;
 
+      function resetEmptySections() {
+        document.getElementById('title').innerHTML   = '<h2>Informações</h2>';
+        document.getElementById('values').innerHTML  = '<h2>Valores</h2>';
+        document.getElementById('ratios').innerHTML  = '<h2>Rácios</h2>';
+        document.getElementById('margins').innerHTML = '<h2>Margens</h2>';
+        document.getElementById('saude').innerHTML   = '<h2>Saúde</h2>';
+        document.getElementById('tecnico').innerHTML = '<h2>Técnico</h2>';
+      }
+
       function fetchStockAnalysis() {
         const symbol = document.getElementById('tickerInput').value.trim().toUpperCase();
         if (!symbol) { alert('Insere um símbolo válido.'); return; }
         document.getElementById('tickerInput').value = symbol;
+
+        const errBox = document.getElementById('analysisError');
+        const noticeBox = document.getElementById('analysisNotice');
+        errBox.style.display = 'none';
+        errBox.textContent = '';
+        noticeBox.style.display = 'none';
+        noticeBox.textContent = '';
 
         document.getElementById('loadingInline').style.display  = 'inline-block';
         document.getElementById('quickActions').style.display   = 'none';
@@ -390,13 +409,19 @@
         })
         .then(data => {
           document.getElementById('loadingInline').style.display = 'none';
+          if (data.notice) {
+            noticeBox.textContent = data.notice;
+            noticeBox.style.display = 'block';
+          }
           displayResults(data, symbol);
           showQuickActions(symbol);
           loadMiniChart(symbol);
         })
         .catch(err => {
           document.getElementById('loadingInline').style.display = 'none';
-          alert(err.message || 'Erro ao obter dados da ação.');
+          resetEmptySections();
+          errBox.textContent = err.message || 'Erro ao obter dados da ação.';
+          errBox.style.display = 'block';
         });
       }
 
@@ -572,6 +597,9 @@
       }
 
       document.addEventListener('DOMContentLoaded', () => {
+        if (typeof pmAttachTickerAutocomplete === 'function') {
+          pmAttachTickerAutocomplete('tickerInput', () => fetchStockAnalysis());
+        }
         document.getElementById('tickerInput').addEventListener('keydown', e => {
           if (e.key === 'Enter') fetchStockAnalysis();
         });

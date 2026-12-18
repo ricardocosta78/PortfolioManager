@@ -133,7 +133,7 @@
       <h1>Gráfico Histórico</h1>
 
       <div class="search-bar">
-        <input id="symInput" placeholder="Ticker (ex: AAPL)" maxlength="15" />
+        <input id="symInput" placeholder="Ticker ou empresa (ex: NVDA)" maxlength="15" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" />
         <button class="btn-search" onclick="load()">Ver Gráfico</button>
       </div>
 
@@ -425,6 +425,9 @@
       }
 
       document.addEventListener('DOMContentLoaded', () => {
+        if (typeof pmAttachTickerAutocomplete === 'function') {
+          pmAttachTickerAutocomplete('symInput', sym => load(sym));
+        }
         document.getElementById('symInput').addEventListener('keydown', e => {
           if (e.key === 'Enter') load();
         });

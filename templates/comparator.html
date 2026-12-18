@@ -130,7 +130,7 @@
         <h2>Adicionar Tickers (máx. 4)</h2>
         <div class="ticker-row">
           <div class="ticker-chips" id="chipContainer"></div>
-          <input class="add-input" id="tickerInput" placeholder="ex: AAPL" maxlength="15" />
+          <input class="add-input" id="tickerInput" placeholder="ex: NVDA" maxlength="15" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" />
           <button class="btn-compare" onclick="addTicker()">+ Adicionar</button>
           <button class="btn-compare" style="background:#27ae60" onclick="compare()">Comparar</button>
           <button class="btn-clear-all" onclick="clearAll()">Limpar</button>
@@ -437,6 +437,9 @@
       }
 
       document.addEventListener('DOMContentLoaded', () => {
+        if (typeof pmAttachTickerAutocomplete === 'function') {
+          pmAttachTickerAutocomplete('tickerInput', sym => addTicker(sym));
+        }
         document.getElementById('tickerInput').addEventListener('keydown', e => {
           if (e.key === 'Enter') addTicker();
         });

@@ -178,6 +178,9 @@ document.addEventListener('DOMContentLoaded', () => {
       document.querySelectorAll('.modal-overlay, .pm-modal-overlay').forEach(m => {
         m.style.display = 'none';
       });
+      document.querySelectorAll('.pm-ac-dropdown').forEach(d => {
+        d.style.display = 'none';
+      });
       if (drawer && drawer.classList.contains('open')) {
         drawer.classList.remove('open');
         if (toggle) {
@@ -188,3 +191,125 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 });
+
+/* ── Autocomplete global de tickers (/api/search) ────────────────────────── */
+function pmAttachTickerAutocomplete(inputId, onSelect) {
+  const input = document.getElementById(inputId);
+  if (!input || input.dataset.pmAcBound) return;
+  input.dataset.pmAcBound = '1';
+
+  // Força atributos amigáveis para teclado mobile (sem autocorretor)
+  input.setAttribute('autocomplete', 'off');
+  input.setAttribute('autocorrect', 'off');
+  input.setAttribute('autocapitalize', 'characters');
+  input.setAttribute('spellcheck', 'false');
+
+  const dropdown = document.createElement('div');
+  dropdown.className = 'pm-ac-dropdown';
+  document.body.appendChild(dropdown);
+
+  let timer = null;
+  let items = [];
+  let activeIdx = -1;
+  let lastQuery = '';
+
+  function positionDropdown() {
+    const rect = input.getBoundingClientRect();
+    const width = Math.max(rect.width, 250);
+    const left = Math.min(rect.left, Math.max(8, window.innerWidth - width - 8));
+    dropdown.style.left = left + 'px';
+    dropdown.style.top = (rect.bottom + 4) + 'px';
+    dropdown.style.width = Math.min(width, window.innerWidth - 16) + 'px';
+  }
+
+  function hide() {
+    dropdown.style.display = 'none';
+    activeIdx = -1;
+  }
+
+  function selectItem(item) {
+    input.value = item.symbol;
+    hide();
+    if (typeof onSelect === 'function') onSelect(item.symbol, item);
+  }
+
+  function render(list) {
+    items = list;
+    activeIdx = -1;
+    if (!list.length) {
+      hide();
+      return;
+    }
+    dropdown.innerHTML = list.map((it, idx) => `
+      <div class="pm-ac-item" data-idx="${idx}">
+        <div class="pm-ac-left">
+          <span class="pm-ac-sym">${escapeHtml(it.symbol)}</span>
+          <span class="pm-ac-name">${escapeHtml(it.name || '')}</span>
+        </div>
+        ${it.exchange ? `<span class="pm-ac-exch">${escapeHtml(it.exchange)}</span>` : ''}
+      </div>
+    `).join('');
+
+    dropdown.querySelectorAll('.pm-ac-item').forEach(el => {
+      el.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        const idx = parseInt(el.dataset.idx, 10);
+        if (!isNaN(idx) && items[idx]) selectItem(items[idx]);
+      });
+    });
+
+    positionDropdown();
+    dropdown.style.display = 'block';
+  }
+
+  input.addEventListener('input', () => {
+    const q = input.value.trim();
+    if (timer) clearTimeout(timer);
+    if (!q || q.length < 1) {
+      hide();
+      return;
+    }
+    timer = setTimeout(async () => {
+      if (q === lastQuery && items.length) {
+        positionDropdown();
+        dropdown.style.display = 'block';
+        return;
+      }
+      lastQuery = q;
+      try {
+        const res = await apiFetch(`/api/search?q=${encodeURIComponent(q)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (input.value.trim() !== q) return;
+        render(Array.isArray(data) ? data : []);
+      } catch {
+        /* silencioso */
+      }
+    }, 240);
+  });
+
+  input.addEventListener('keydown', e => {
+    if (dropdown.style.display !== 'block' || !items.length) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      activeIdx = (activeIdx + 1) % items.length;
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      activeIdx = (activeIdx - 1 + items.length) % items.length;
+    } else if (e.key === 'Enter' && activeIdx >= 0 && items[activeIdx]) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      selectItem(items[activeIdx]);
+      return;
+    } else {
+      return;
+    }
+    dropdown.querySelectorAll('.pm-ac-item').forEach((el, i) => {
+      el.classList.toggle('active', i === activeIdx);
+    });
+  });
+
+  input.addEventListener('blur', () => setTimeout(hide, 150));
+  window.addEventListener('resize', () => { if (dropdown.style.display === 'block') positionDropdown(); });
+  window.addEventListener('scroll', () => { if (dropdown.style.display === 'block') positionDropdown(); }, true);
+}
