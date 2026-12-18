@@ -269,8 +269,8 @@
           <option value="symbol_asc">Ticker (A → Z)</option>
           <option value="pl_pct_desc">Rentabilidade % (Maior → Menor)</option>
           <option value="pl_pct_asc">Rentabilidade % (Menor → Maior)</option>
-          <option value="pl_desc">Ganho / Perda $ (Maior → Menor)</option>
-          <option value="invested_desc">Investido $ (Maior → Menor)</option>
+          <option value="pl_desc" id="optSortPL">Ganho / Perda ($) (Maior → Menor)</option>
+          <option value="invested_desc" id="optSortInv">Investido ($) (Maior → Menor)</option>
         </select>
         <span id="portfolioCount" class="portfolio-count"></span>
       </div>
@@ -280,10 +280,10 @@
             <tr>
               <th>Ticker</th>
               <th>Qtd.</th>
-              <th>P. Médio ($)</th>
-              <th>P. Atual ($)</th>
-              <th>Investido ($)</th>
-              <th>Ganho/Perda ($)</th>
+              <th>P. Médio (<span class="pm-ccy-sym">$</span>)</th>
+              <th>P. Atual (<span class="pm-ccy-sym">$</span>)</th>
+              <th>Investido (<span class="pm-ccy-sym">$</span>)</th>
+              <th>Ganho/Perda (<span class="pm-ccy-sym">$</span>)</th>
               <th>G/P (%)</th>
               <th>% Port.</th>
               <th>Ações</th>

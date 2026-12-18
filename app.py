@@ -772,6 +772,12 @@ def api_xirr():
     return jsonify(_compute_xirr_summary(val))
 
 
+@app.route('/api/fx_rate', methods=['GET'])
+@login_required
+def api_fx_rate():
+    return jsonify({'eurusd': round(_get_eurusd_rate(), 4)})
+
+
 @app.route('/api/cashflows', methods=['GET'])
 @login_required
 def get_cashflows():

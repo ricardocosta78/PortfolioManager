@@ -284,7 +284,7 @@
             <div class="card-sub" id="xirrDepSub">—</div>
           </div>
           <div class="card">
-            <div class="card-label">Valor Conta (EUR)</div>
+            <div class="card-label" id="xirrAccLabel">Valor Conta (EUR)</div>
             <div class="card-value" id="xirrAccountVal">—</div>
             <div class="card-sub" id="xirrAccSub">—</div>
           </div>
@@ -349,6 +349,7 @@
 
       let chartInstance = null;
       let _dashStocks = [];
+      let _dashData = null;
 
       function quickGo(target) {
         const sym = document.getElementById('quickTicker').value.trim().toUpperCase();
@@ -360,15 +361,11 @@
       }
 
       function fmt(val) {
-        if (val === null || val === undefined || isNaN(val)) return '—';
-        const sign = val < 0 ? '-' : '';
-        return sign + '$' + Math.abs(val).toLocaleString('pt-PT', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        return pmFmtMoney(val, 'USD');
       }
 
       function fmtEur(val) {
-        if (val === null || val === undefined || isNaN(val)) return '—';
-        const sign = val < 0 ? '-' : '';
-        return sign + '€' + Math.abs(val).toLocaleString('pt-PT', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        return pmFmtMoney(val, 'EUR');
       }
 
       function renderXirr(xs) {
@@ -389,8 +386,11 @@
           cardX.className = 'card purple';
         }
 
+        const accLabel = document.getElementById('xirrAccLabel');
+        if (accLabel) accLabel.textContent = `Valor Conta (${pmGetCurrency()})`;
+
         if (xs.source === 'cashflows') {
-          subEl.textContent = 'Rentabilidade anualizada real (EUR)';
+          subEl.textContent = `Rentabilidade anualizada real (${pmGetCurrency()})`;
           document.getElementById('xirrDeposited').textContent = fmtEur(xs.net_deposited);
           document.getElementById('xirrDepSub').textContent =
             `${xs.deposits_count || 0} depósitos / ${xs.withdrawals_count || 0} levantamentos`;
@@ -622,33 +622,44 @@
           .catch(() => {});
       }
 
+      function renderDashboard(data) {
+        if (!data) return;
+        _dashData = data;
+        _dashStocks = data.stocks || [];
+        if (data.xirr_summary && data.xirr_summary.eurusd_rate) {
+          pmSetFxRate(data.xirr_summary.eurusd_rate);
+        }
+        document.getElementById('totalInvestido').textContent = fmt(data.total_invested);
+        document.getElementById('valorAtual').textContent     = fmt(data.current_value);
+
+        const pos = data.profit_loss >= 0;
+        document.getElementById('lucroPerdaVal').textContent  = (pos ? '+' : '') + fmt(data.profit_loss);
+        document.getElementById('lucroPerdaPct').textContent  = (pos ? '+' : '') + data.profit_loss_pct.toFixed(2) + '%';
+        document.getElementById('lucroPerdaVal').className = 'card-value ' + (pos ? 'positive' : 'negative');
+        document.getElementById('lucroPerdaPct').className = 'card-value ' + (pos ? 'positive' : 'negative');
+        document.getElementById('cardPL').className  = 'card ' + (pos ? 'green' : 'red');
+        document.getElementById('cardPct').className = 'card ' + (pos ? 'green' : 'red');
+
+        renderXirr(data.xirr_summary);
+        renderChart(_dashStocks);
+        renderHeatmap(_dashStocks);
+        renderTable(_dashStocks);
+      }
+
       function loadDashboard() {
         apiFetch('/api/portfolio_summary')
           .then(r => r.json())
-          .then(data => {
-            _dashStocks = data.stocks || [];
-            document.getElementById('totalInvestido').textContent = fmt(data.total_invested);
-            document.getElementById('valorAtual').textContent     = fmt(data.current_value);
-
-            const pos = data.profit_loss >= 0;
-            document.getElementById('lucroPerdaVal').textContent  = (pos ? '+' : '') + fmt(data.profit_loss);
-            document.getElementById('lucroPerdaPct').textContent  = (pos ? '+' : '') + data.profit_loss_pct.toFixed(2) + '%';
-            document.getElementById('lucroPerdaVal').className = 'card-value ' + (pos ? 'positive' : 'negative');
-            document.getElementById('lucroPerdaPct').className = 'card-value ' + (pos ? 'positive' : 'negative');
-            document.getElementById('cardPL').className  = 'card ' + (pos ? 'green' : 'red');
-            document.getElementById('cardPct').className = 'card ' + (pos ? 'green' : 'red');
-
-            renderXirr(data.xirr_summary);
-            renderChart(_dashStocks);
-            renderHeatmap(_dashStocks);
-            renderTable(_dashStocks);
-          })
+          .then(renderDashboard)
           .catch(() => {
             document.getElementById('heatmap').innerHTML =
             document.getElementById('stockTable').innerHTML =
               '<p style="color:#e74c3c;text-align:center">Erro ao carregar dados.</p>';
           });
       }
+
+      window.addEventListener('pm:currency-change', () => {
+        if (_dashData) renderDashboard(_dashData);
+      });
 
       document.addEventListener('DOMContentLoaded', () => {
         loadDashboard();

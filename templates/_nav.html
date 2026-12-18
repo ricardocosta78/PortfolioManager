@@ -20,6 +20,7 @@
         <li><a href="{{ url_for('watchlist') }}" class="{{ 'active' if request.endpoint == 'watchlist' else '' }}">Watchlist</a></li>
       </ul>
       <div class="nav-account">
+        <button type="button" id="pmCurrencyToggle" class="nav-btn-ccy" onclick="pmToggleCurrency()" title="Alternar moeda de visualização (USD / EUR)">$ USD</button>
         <button type="button" class="nav-btn-pw" onclick="pmOpenPasswordModal()" title="Alterar palavra-passe">🔑 Conta</button>
         <a href="{{ url_for('logout') }}" class="nav-btn-logout" title="Terminar sessão">Sair</a>
       </div>

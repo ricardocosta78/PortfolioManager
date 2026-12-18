@@ -126,6 +126,7 @@ h1 {
     margin-left: auto;
 }
 
+.nav-btn-ccy,
 .nav-btn-pw,
 .nav-btn-logout {
     padding: 6px 12px;
@@ -143,6 +144,26 @@ h1 {
     gap: 4px;
     transition: background 0.18s ease, border-color 0.18s ease;
     white-space: nowrap;
+}
+
+.nav-btn-ccy {
+    border-color: rgba(52, 152, 219, 0.55);
+    background: rgba(52, 152, 219, 0.2);
+    color: #ebf5fb;
+}
+
+.nav-btn-ccy:hover {
+    background: rgba(52, 152, 219, 0.35);
+}
+
+.nav-btn-ccy.is-eur {
+    border-color: rgba(46, 204, 113, 0.65);
+    background: rgba(46, 204, 113, 0.22);
+    color: #eafaf1;
+}
+
+.nav-btn-ccy.is-eur:hover {
+    background: rgba(46, 204, 113, 0.36);
 }
 
 .nav-btn-pw:hover {

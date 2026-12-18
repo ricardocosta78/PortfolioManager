@@ -40,6 +40,105 @@ async function apiFetch(url, options = {}) {
   return res;
 }
 
+/* ── Moeda Global (USD / EUR) & Câmbio EUR/USD ───────────────────────────── */
+const PM_FX_TTL_MS = 5 * 60 * 1000;
+let _pmFxRate = 1.08;
+let _pmFxPromise = null;
+
+(function initPmFxCache() {
+  const saved = parseFloat(pmStorage.getSession('fx_eurusd'));
+  if (!isNaN(saved) && saved > 0.2) _pmFxRate = saved;
+})();
+
+function pmGetCurrency() {
+  return pmStorage.get('currency') === 'EUR' ? 'EUR' : 'USD';
+}
+
+function pmGetCurrencySymbol() {
+  return pmGetCurrency() === 'EUR' ? '€' : '$';
+}
+
+function pmGetFxRate() {
+  return _pmFxRate > 0.2 ? _pmFxRate : 1.08;
+}
+
+function pmSetFxRate(rate) {
+  const n = parseFloat(rate);
+  if (!isNaN(n) && n > 0.2) {
+    _pmFxRate = n;
+    pmStorage.setSession('fx_eurusd', String(n));
+    pmStorage.setSession('fx_eurusd_ts', String(Date.now()));
+    pmUpdateCurrencyButton();
+  }
+}
+
+async function pmEnsureFxRate(force = false) {
+  const ts = parseInt(pmStorage.getSession('fx_eurusd_ts') || '0', 10);
+  const saved = parseFloat(pmStorage.getSession('fx_eurusd'));
+  if (!force && !isNaN(saved) && saved > 0.2 && (Date.now() - ts) < PM_FX_TTL_MS) {
+    _pmFxRate = saved;
+    return _pmFxRate;
+  }
+  if (_pmFxPromise) return _pmFxPromise;
+  _pmFxPromise = apiFetch('/api/fx_rate')
+    .then(r => (r.ok ? r.json() : null))
+    .then(d => {
+      if (d && d.eurusd > 0.2) pmSetFxRate(d.eurusd);
+      return pmGetFxRate();
+    })
+    .catch(() => pmGetFxRate())
+    .finally(() => { _pmFxPromise = null; });
+  return _pmFxPromise;
+}
+
+function pmConvertMoney(val, sourceCcy = 'USD') {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  if (isNaN(num)) return null;
+  const src = String(sourceCcy || 'USD').toUpperCase();
+  const target = pmGetCurrency();
+  if (src === target) return num;
+  const rate = pmGetFxRate();
+  if (src === 'USD' && target === 'EUR') return num / rate;
+  if (src === 'EUR' && target === 'USD') return num * rate;
+  return num;
+}
+
+function pmFmtMoney(val, sourceCcy = 'USD', opts = {}) {
+  const conv = pmConvertMoney(val, sourceCcy);
+  if (conv === null) return '—';
+  const decimals = typeof opts.decimals === 'number' ? opts.decimals : 2;
+  const signed = Boolean(opts.signed);
+  const sym = pmGetCurrencySymbol();
+  const prefix = conv < 0 ? '-' : (signed && conv > 0 ? '+' : '');
+  const numStr = Math.abs(conv).toLocaleString('pt-PT', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return prefix + sym + numStr;
+}
+
+function pmUpdateCurrencyButton() {
+  const btn = document.getElementById('pmCurrencyToggle');
+  if (!btn) return;
+  const ccy = pmGetCurrency();
+  const isEur = ccy === 'EUR';
+  btn.textContent = isEur ? '€ EUR' : '$ USD';
+  btn.classList.toggle('is-eur', isEur);
+  btn.title = `Moeda ativa: ${ccy} (EUR/USD ${pmGetFxRate().toFixed(4)}) — clicar para alternar`;
+}
+
+async function pmToggleCurrency() {
+  const next = pmGetCurrency() === 'USD' ? 'EUR' : 'USD';
+  pmStorage.set('currency', next);
+  pmUpdateCurrencyButton();
+  await pmEnsureFxRate();
+  pmUpdateCurrencyButton();
+  window.dispatchEvent(new CustomEvent('pm:currency-change', {
+    detail: { currency: next, rate: pmGetFxRate() },
+  }));
+}
+
 /* ── Modal Alterar Password ──────────────────────────────────────────────── */
 function pmOpenPasswordModal() {
   const modal = document.getElementById('pmModalPassword');
@@ -218,6 +317,17 @@ async function pmRunT212Import(previewOnly) {
 
 /* ── Navegação mobile + tecla Escape ─────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', () => {
+  pmUpdateCurrencyButton();
+  const initialRate = pmGetFxRate();
+  pmEnsureFxRate().then(rate => {
+    pmUpdateCurrencyButton();
+    if (pmGetCurrency() === 'EUR' || Math.abs(rate - initialRate) > 0.0005) {
+      window.dispatchEvent(new CustomEvent('pm:currency-change', {
+        detail: { currency: pmGetCurrency(), rate },
+      }));
+    }
+  });
+
   const toggle = document.getElementById('navToggle');
   const drawer = document.getElementById('navDrawer');
   if (toggle && drawer) {

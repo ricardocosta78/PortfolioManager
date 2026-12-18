@@ -400,14 +400,13 @@
     const TX_PAGE_SIZE = 50;
     let txFiltered = [];
     let txVisible = TX_PAGE_SIZE;
+    let _lastCfData = null;
 
     function fmt(v) {
-      return '$' + Math.abs(parseFloat(v)).toLocaleString('pt-PT', {
-        minimumFractionDigits: 2, maximumFractionDigits: 2
-      });
+      return pmFmtMoney(v, 'USD');
     }
     function fmtSigned(v) {
-      return (v >= 0 ? '+' : '-') + fmt(v);
+      return pmFmtMoney(v, 'USD', { signed: true });
     }
 
     function loadTransactions() {
@@ -453,8 +452,9 @@
       });
 
       const labels  = Object.keys(months).sort();
-      const buyVol  = labels.map(k => months[k].compra || 0);
-      const sellVol = labels.map(k => months[k].venda  || 0);
+      const cSym = pmGetCurrencySymbol();
+      const buyVol  = labels.map(k => pmConvertMoney(months[k].compra || 0, 'USD'));
+      const sellVol = labels.map(k => pmConvertMoney(months[k].venda  || 0, 'USD'));
 
       const fmtLabel = k => {
         const [y, m] = k.split('-');
@@ -501,11 +501,11 @@
           maintainAspectRatio: false,
           plugins: {
             legend: {position: 'top', labels: {font: {size: 12}, padding: 10}},
-            tooltip: { callbacks: {label: ctx => ' ' + fmt(ctx.parsed.y)} }
+            tooltip: { callbacks: {label: ctx => ' ' + pmFmtMoney(ctx.parsed.y, pmGetCurrency())} }
           },
           scales: {
             y: {
-              ticks: {callback: v => '$' + (v >= 1e6 ? (v/1e6).toFixed(1)+'M' : v >= 1e3 ? (v/1e3).toFixed(0)+'K' : v), font: {size: 11}},
+              ticks: {callback: v => cSym + (v >= 1e6 ? (v/1e6).toFixed(1)+'M' : v >= 1e3 ? (v/1e3).toFixed(0)+'K' : v), font: {size: 11}},
               grid: {color: '#f0f0f0'}
             },
             x: {grid: {display: false}, ticks: {font: {size: 11}}}
@@ -701,19 +701,20 @@
       .catch(() => alert('Erro ao registar transação.'));
     }
 
-    function fmtEurVal(v) {
-      return '€' + Math.abs(parseFloat(v || 0)).toLocaleString('pt-PT', {
-        minimumFractionDigits: 2, maximumFractionDigits: 2
-      });
+    function renderCashflowsSummary(data) {
+      if (!data) return;
+      document.getElementById('cfTotalDep').textContent = pmFmtMoney(data.total_deposited_eur, 'EUR');
+      document.getElementById('cfTotalWd').textContent  = pmFmtMoney(data.total_withdrawn_eur, 'EUR');
+      document.getElementById('cfNetDep').textContent   = pmFmtMoney(data.net_deposited_eur, 'EUR');
     }
 
     function loadCashFlows() {
       apiFetch('/api/cashflows')
         .then(r => r.json())
         .then(data => {
-          document.getElementById('cfTotalDep').textContent = fmtEurVal(data.total_deposited_eur);
-          document.getElementById('cfTotalWd').textContent  = fmtEurVal(data.total_withdrawn_eur);
-          document.getElementById('cfNetDep').textContent   = fmtEurVal(data.net_deposited_eur);
+          _lastCfData = data;
+          if (data.eurusd_rate) pmSetFxRate(data.eurusd_rate);
+          renderCashflowsSummary(data);
           document.getElementById('cfCashEur').value = Number(data.free_cash_eur || 0).toFixed(2);
           document.getElementById('cfCashUsd').value = Number(data.free_cash_usd || 0).toFixed(2);
 
@@ -833,6 +834,11 @@
       document.getElementById('mTicker').addEventListener('input', e => {
         e.target.value = e.target.value.toUpperCase();
       });
+    });
+
+    window.addEventListener('pm:currency-change', () => {
+      renderAll(txFiltered.length ? txFiltered : allTx);
+      if (_lastCfData) renderCashflowsSummary(_lastCfData);
     });
   </script>
 </body>
