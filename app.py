@@ -123,6 +123,13 @@ class IncomeEvent(db.Model):
     date = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
 
+class SymbolMeta(db.Model):
+    symbol = db.Column(db.String(20), primary_key=True)
+    sector = db.Column(db.String(80), nullable=True)
+    industry = db.Column(db.String(120), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
 @login_manager.user_loader
 def load_user(user_id):
     try:
@@ -498,6 +505,12 @@ def comparator():
 @login_required
 def alerts():
     return render_template('alerts.html')
+
+
+@app.route('/analytics')
+@login_required
+def analytics():
+    return render_template('analytics.html')
 
 
 # ── API de Pesquisa / Autocomplete de Tickers ────────────────────────────────
@@ -1162,6 +1175,418 @@ def compare_stocks():
     return jsonify(results)
 
 
+# ── APIs de Analytics, IRS, Benchmark & Setores ─────────────────────────────
+
+def _empty_irs_bucket(year=None):
+    b = {
+        'dividends_eur': 0.0,
+        'withholding_tax_usd': 0.0,
+        'interest_eur': 0.0,
+        'adr_fees_eur': 0.0,
+        'realized_gains_eur': 0.0,
+        'realized_losses_eur': 0.0,
+        'net_realized_eur': 0.0,
+        'total_eur': 0.0,
+        'sells_count': 0,
+        'dividends_count': 0,
+    }
+    if year is not None:
+        b['year'] = year
+    return b
+
+
+def _finalize_irs_bucket(b):
+    b['net_realized_eur'] = round(b['realized_gains_eur'] + b['realized_losses_eur'], 2)
+    b['dividends_eur'] = round(b['dividends_eur'], 2)
+    b['withholding_tax_usd'] = round(b['withholding_tax_usd'], 2)
+    b['interest_eur'] = round(b['interest_eur'], 2)
+    b['adr_fees_eur'] = round(b['adr_fees_eur'], 2)
+    b['realized_gains_eur'] = round(b['realized_gains_eur'], 2)
+    b['realized_losses_eur'] = round(b['realized_losses_eur'], 2)
+    b['total_eur'] = round(
+        b['dividends_eur'] + b['interest_eur'] + b['net_realized_eur'] + b['adr_fees_eur'],
+        2,
+    )
+    return b
+
+
+@app.route('/api/analytics/irs', methods=['GET'])
+@login_required
+def analytics_irs():
+    raw_year = (request.args.get('year') or '').strip()
+    selected_year = None
+    if raw_year.isdigit() and len(raw_year) == 4:
+        selected_year = int(raw_year)
+
+    eurusd = _get_eurusd_rate()
+    all_events = IncomeEvent.query.order_by(IncomeEvent.date.asc()).all()
+    available_years = sorted({e.date.year for e in all_events if e.date}, reverse=True)
+
+    events = [e for e in all_events if e.date and (selected_year is None or e.date.year == selected_year)]
+
+    by_year_map = {}
+    totals = _empty_irs_bucket()
+    monthly_map = defaultdict(lambda: {'dividends_eur': 0.0, 'interest_eur': 0.0})
+    sym_pnl = defaultdict(lambda: {'net_eur': 0.0, 'trades': 0})
+
+    for ev in events:
+        yr = ev.date.year
+        if yr not in by_year_map:
+            by_year_map[yr] = _empty_irs_bucket(year=yr)
+        yb = by_year_map[yr]
+
+        ccy = (ev.currency or 'EUR').upper()
+        amt = float(ev.amount or 0.0)
+        amt_eur = amt if ccy == 'EUR' else (amt / eurusd)
+        ym = ev.date.strftime('%Y-%m')
+
+        ev_type = (ev.event_type or '').lower()
+        if ev_type == 'dividendo':
+            wht = abs(float(ev.withholding_tax or 0.0))
+            yb['dividends_eur'] += amt_eur
+            yb['withholding_tax_usd'] += wht
+            yb['dividends_count'] += 1
+            totals['dividends_eur'] += amt_eur
+            totals['withholding_tax_usd'] += wht
+            totals['dividends_count'] += 1
+            monthly_map[ym]['dividends_eur'] += amt_eur
+        elif ev_type in ('juro_caixa', 'lending'):
+            yb['interest_eur'] += amt_eur
+            totals['interest_eur'] += amt_eur
+            monthly_map[ym]['interest_eur'] += amt_eur
+        elif ev_type == 'taxa_adr':
+            fee_eur = -abs(amt_eur) if amt_eur > 0 else amt_eur
+            yb['adr_fees_eur'] += fee_eur
+            totals['adr_fees_eur'] += fee_eur
+        elif ev_type == 'mais_valia':
+            yb['sells_count'] += 1
+            totals['sells_count'] += 1
+            if amt_eur >= 0:
+                yb['realized_gains_eur'] += amt_eur
+                totals['realized_gains_eur'] += amt_eur
+            else:
+                yb['realized_losses_eur'] += amt_eur
+                totals['realized_losses_eur'] += amt_eur
+            sym = (ev.symbol or 'N/D').strip().upper() or 'N/D'
+            sym_pnl[sym]['net_eur'] += amt_eur
+            sym_pnl[sym]['trades'] += 1
+
+    by_year = [_finalize_irs_bucket(by_year_map[y]) for y in sorted(by_year_map.keys(), reverse=True)]
+    totals = _finalize_irs_bucket(totals)
+
+    monthly_keys = sorted(monthly_map.keys())[-24:]
+    monthly_passive = [{
+        'month': m,
+        'dividends_eur': round(monthly_map[m]['dividends_eur'], 2),
+        'interest_eur': round(monthly_map[m]['interest_eur'], 2),
+    } for m in monthly_keys]
+
+    winners = sorted(
+        [{'symbol': s, 'net_eur': round(v['net_eur'], 2), 'trades': v['trades']}
+         for s, v in sym_pnl.items() if v['net_eur'] > 0],
+        key=lambda x: x['net_eur'],
+        reverse=True,
+    )[:8]
+    losers = sorted(
+        [{'symbol': s, 'net_eur': round(v['net_eur'], 2), 'trades': v['trades']}
+         for s, v in sym_pnl.items() if v['net_eur'] < 0],
+        key=lambda x: x['net_eur'],
+    )[:8]
+
+    return jsonify({
+        'by_year': by_year,
+        'totals': totals,
+        'monthly_passive': monthly_passive,
+        'top_winners': winners,
+        'top_losers': losers,
+        'available_years': available_years,
+        'selected_year': selected_year,
+        'eurusd_rate': round(eurusd, 4),
+    })
+
+
+@app.route('/api/analytics/benchmark', methods=['GET'])
+@login_required
+def analytics_benchmark():
+    cfs = CashFlow.query.order_by(CashFlow.date.asc()).all()
+    stocks = Stock.query.all()
+
+    grouped = defaultdict(lambda: {'quantity': 0.0, 'total_cost': 0.0})
+    for s in stocks:
+        sym = s.symbol.upper()
+        grouped[sym]['quantity'] += s.quantity
+        grouped[sym]['total_cost'] += s.quantity * s.purchase_price
+
+    prices = _fetch_prices_parallel(list(grouped.keys())) if grouped else {}
+    current_value_usd = 0.0
+    for sym, data in grouped.items():
+        p = prices.get(sym)
+        current_value_usd += (data['quantity'] * p) if p is not None else data['total_cost']
+
+    xs = _compute_xirr_summary(current_value_usd)
+    eurusd = float(xs.get('eurusd_rate') or 1.08)
+
+    if not cfs:
+        return jsonify({
+            'has_cashflows': False,
+            'has_benchmark': False,
+            'message': 'Adiciona ou importa depósitos em numerário para comparar com o S&P 500.',
+            'your_xirr_pct': xs.get('xirr_pct'),
+            'your_value_eur': xs.get('total_account_value_eur', 0.0),
+            'net_deposited_eur': xs.get('net_deposited', 0.0),
+            'sp500_xirr_pct': None,
+            'sp500_terminal_eur': None,
+            'alpha_xirr_pp': None,
+            'diff_eur': None,
+            'dates': [],
+            'net_deposited_series': [],
+            'sp500_clone_series': [],
+            'eurusd_rate': round(eurusd, 4),
+        })
+
+    sp_df = None
+    sp_error = None
+    try:
+        hist, _ = fetch_history_df('^GSPC', period='5y', interval='1d')
+        if hist is not None and not hist.empty and 'Close' in hist.columns:
+            sp_df = hist['Close'].dropna()
+    except Exception as exc:
+        sp_error = str(exc)
+
+    if sp_df is None or sp_df.empty:
+        return jsonify({
+            'has_cashflows': True,
+            'has_benchmark': False,
+            'message': f'Histórico do S&P 500 (^GSPC) temporariamente indisponível. {sp_error or ""}'.strip(),
+            'your_xirr_pct': xs.get('xirr_pct'),
+            'your_value_eur': xs.get('total_account_value_eur', 0.0),
+            'net_deposited_eur': xs.get('net_deposited', 0.0),
+            'sp500_xirr_pct': None,
+            'sp500_terminal_eur': None,
+            'alpha_xirr_pp': None,
+            'diff_eur': None,
+            'dates': [],
+            'net_deposited_series': [],
+            'sp500_clone_series': [],
+            'eurusd_rate': round(eurusd, 4),
+        })
+
+    # Normalizar datas de fecho do S&P 500 para datetime.date (evita conflitos tz-aware vs naive)
+    sp_points = []
+    for idx, val in sp_df.items():
+        d_obj = idx.date() if hasattr(idx, 'date') else datetime.fromisoformat(str(idx)[:10]).date()
+        sp_points.append((d_obj, float(val)))
+    sp_points.sort(key=lambda x: x[0])
+    sp_dates = [p[0] for p in sp_points]
+    sp_closes = [p[1] for p in sp_points]
+
+    import bisect
+
+    def sp_price_on_or_before(target_date):
+        pos = bisect.bisect_right(sp_dates, target_date) - 1
+        if pos >= 0:
+            return sp_closes[pos]
+        return sp_closes[0]
+
+    units = 0.0
+    cum_deposited = 0.0
+    cf_events = []
+    sp_flows = []
+
+    for cf in cfs:
+        ccy = (cf.currency or 'EUR').upper()
+        amt_eur = float(cf.amount) if ccy == 'EUR' else (float(cf.amount) / eurusd)
+        cf_date_obj = cf.date.date()
+        px = sp_price_on_or_before(cf_date_obj)
+        if cf.action == 'deposito':
+            units += amt_eur / px
+            cum_deposited += amt_eur
+            sp_flows.append((cf.date, -amt_eur))
+            cf_events.append((cf_date_obj, amt_eur, amt_eur / px))
+        elif cf.action == 'levantamento':
+            units -= amt_eur / px
+            cum_deposited -= amt_eur
+            sp_flows.append((cf.date, amt_eur))
+            cf_events.append((cf_date_obj, -amt_eur, -(amt_eur / px)))
+
+    latest_sp_price = sp_closes[-1]
+    sp500_terminal_eur = max(0.0, units * latest_sp_price)
+    now_dt = datetime.utcnow()
+    sp500_xirr_pct = calculate_xirr(sp_flows + [(now_dt, sp500_terminal_eur)])
+
+    # Série mensal do primeiro depósito até ao mês atual
+    first_d = cfs[0].date.date()
+    today_d = now_dt.date()
+    ym_cursor = (first_d.year, first_d.month)
+    ym_end = (today_d.year, today_d.month)
+
+    months = []
+    while ym_cursor <= ym_end:
+        months.append(ym_cursor)
+        y, m = ym_cursor
+        ym_cursor = (y + 1, 1) if m == 12 else (y, m + 1)
+
+    dates_out = []
+    net_dep_series = []
+    sp_clone_series = []
+    ev_idx = 0
+    running_dep = 0.0
+    running_units = 0.0
+
+    for y, m in months:
+        # Fim do mês (ou hoje para o mês corrente)
+        if (y, m) == ym_end:
+            cutoff = today_d
+        else:
+            next_m = datetime(y + 1, 1, 1).date() if m == 12 else datetime(y, m + 1, 1).date()
+            cutoff = next_m - timedelta(days=1)
+
+        while ev_idx < len(cf_events) and cf_events[ev_idx][0] <= cutoff:
+            running_dep += cf_events[ev_idx][1]
+            running_units += cf_events[ev_idx][2]
+            ev_idx += 1
+
+        px_cut = sp_price_on_or_before(cutoff)
+        dates_out.append(f'{y:04d}-{m:02d}')
+        net_dep_series.append(round(running_dep, 2))
+        sp_clone_series.append(round(max(0.0, running_units * px_cut), 2))
+
+    your_val = float(xs.get('total_account_value_eur') or 0.0)
+    your_xirr = xs.get('xirr_pct')
+    alpha_pp = round(your_xirr - sp500_xirr_pct, 2) if (your_xirr is not None and sp500_xirr_pct is not None) else None
+    diff_eur = round(your_val - sp500_terminal_eur, 2)
+
+    return jsonify({
+        'has_cashflows': True,
+        'has_benchmark': True,
+        'your_xirr_pct': your_xirr,
+        'your_value_eur': round(your_val, 2),
+        'net_deposited_eur': round(cum_deposited, 2),
+        'sp500_xirr_pct': sp500_xirr_pct,
+        'sp500_terminal_eur': round(sp500_terminal_eur, 2),
+        'alpha_xirr_pp': alpha_pp,
+        'diff_eur': diff_eur,
+        'dates': dates_out,
+        'net_deposited_series': net_dep_series,
+        'sp500_clone_series': sp_clone_series,
+        'eurusd_rate': round(eurusd, 4),
+    })
+
+
+def _lookup_symbol_sector(sym):
+    try:
+        hits = search_yahoo_symbols(sym, limit=3) or []
+        exact = next((h for h in hits if (h.get('symbol') or '').upper() == sym), None)
+        pick = exact or (hits[0] if hits else None)
+        if pick:
+            return sym, (pick.get('sector') or None), (pick.get('industry') or None)
+    except Exception as exc:
+        app.logger.debug("Sector lookup falhou para %s: %s", sym, exc)
+    return sym, None, None
+
+
+@app.route('/api/analytics/sectors', methods=['GET'])
+@login_required
+def analytics_sectors():
+    stocks = Stock.query.all()
+    if not stocks:
+        return jsonify({
+            'sectors': [],
+            'industries': [],
+            'total_value_usd': 0.0,
+            'total_positions': 0,
+            'cached_count': 0,
+            'fetched_count': 0,
+        })
+
+    grouped = defaultdict(lambda: {'quantity': 0.0, 'invested': 0.0})
+    for s in stocks:
+        sym = s.symbol.upper()
+        grouped[sym]['quantity'] += s.quantity
+        grouped[sym]['invested'] += s.quantity * s.purchase_price
+
+    symbols = list(grouped.keys())
+    prices = _fetch_prices_parallel(symbols)
+
+    cutoff = datetime.utcnow() - timedelta(days=30)
+    existing_rows = {m.symbol: m for m in SymbolMeta.query.filter(SymbolMeta.symbol.in_(symbols)).all()}
+    stale_or_missing = [
+        sym for sym in symbols
+        if sym not in existing_rows or not existing_rows[sym].updated_at or existing_rows[sym].updated_at < cutoff
+    ]
+
+    fetched_count = 0
+    if stale_or_missing:
+        workers = min(4, len(stale_or_missing))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            lookups = list(pool.map(_lookup_symbol_sector, stale_or_missing))
+        now_dt = datetime.utcnow()
+        for sym, sec, ind in lookups:
+            fetched_count += 1
+            row = existing_rows.get(sym)
+            if row:
+                row.sector = sec
+                row.industry = ind
+                row.updated_at = now_dt
+            else:
+                row = SymbolMeta(symbol=sym, sector=sec, industry=ind, updated_at=now_dt)
+                db.session.add(row)
+                existing_rows[sym] = row
+        try:
+            db.session.commit()
+        except Exception as exc:
+            db.session.rollback()
+            app.logger.warning("Erro ao guardar cache SymbolMeta: %s", exc)
+
+    sector_agg = defaultdict(lambda: {'value_usd': 0.0, 'count': 0, 'symbols': []})
+    industry_agg = defaultdict(lambda: {'value_usd': 0.0, 'count': 0})
+    total_value_usd = 0.0
+
+    for sym, pos in grouped.items():
+        price = prices.get(sym)
+        val = (pos['quantity'] * price) if price is not None else pos['invested']
+        total_value_usd += val
+        meta = existing_rows.get(sym)
+        sec = (meta.sector if meta and meta.sector else 'Outros / N/D')
+        ind = (meta.industry if meta and meta.industry else 'Outros / N/D')
+
+        sector_agg[sec]['value_usd'] += val
+        sector_agg[sec]['count'] += 1
+        sector_agg[sec]['symbols'].append((sym, val))
+
+        industry_agg[ind]['value_usd'] += val
+        industry_agg[ind]['count'] += 1
+
+    sectors_out = []
+    for sec, agg in sorted(sector_agg.items(), key=lambda kv: kv[1]['value_usd'], reverse=True):
+        top_syms = [s for s, _ in sorted(agg['symbols'], key=lambda x: x[1], reverse=True)[:4]]
+        sectors_out.append({
+            'sector': sec,
+            'value_usd': round(agg['value_usd'], 2),
+            'weight_pct': round((agg['value_usd'] / total_value_usd * 100.0) if total_value_usd > 0 else 0.0, 2),
+            'count': agg['count'],
+            'top_symbols': top_syms,
+        })
+
+    industries_out = []
+    for ind, agg in sorted(industry_agg.items(), key=lambda kv: kv[1]['value_usd'], reverse=True)[:12]:
+        industries_out.append({
+            'industry': ind,
+            'value_usd': round(agg['value_usd'], 2),
+            'weight_pct': round((agg['value_usd'] / total_value_usd * 100.0) if total_value_usd > 0 else 0.0, 2),
+            'count': agg['count'],
+        })
+
+    return jsonify({
+        'sectors': sectors_out,
+        'industries': industries_out,
+        'total_value_usd': round(total_value_usd, 2),
+        'total_positions': len(symbols),
+        'cached_count': len(symbols) - len(stale_or_missing),
+        'fetched_count': fetched_count,
+    })
+
+
 # ── APIs de Alertas de Preço ─────────────────────────────────────────────────
 
 @app.route('/api/alerts', methods=['GET'])
@@ -1641,6 +2066,31 @@ def export_cashflows():
     headers = ['Data', 'Tipo', 'Valor', 'Moeda', 'Nota']
     rows = [(cf.date.strftime('%d/%m/%Y %H:%M'), cf.action, cf.amount, cf.currency, cf.note or '') for cf in cfs]
     return make_csv(headers, rows, 'depositos.csv')
+
+
+@app.route('/export/irs')
+@login_required
+def export_irs():
+    raw_year = (request.args.get('year') or '').strip()
+    events = IncomeEvent.query.order_by(IncomeEvent.date.asc()).all()
+    if raw_year.isdigit() and len(raw_year) == 4:
+        yr_filter = int(raw_year)
+        events = [e for e in events if e.date and e.date.year == yr_filter]
+        label = str(yr_filter)
+    else:
+        label = 'todos'
+    headers = ['Data', 'Ano', 'Tipo', 'Ticker', 'Valor', 'Moeda', 'Retencao_Fonte', 'Nota']
+    rows = [(
+        e.date.strftime('%Y-%m-%d %H:%M:%S') if e.date else '',
+        e.date.year if e.date else '',
+        e.event_type,
+        e.symbol or '',
+        round(float(e.amount or 0.0), 4),
+        e.currency or '',
+        round(float(e.withholding_tax or 0.0), 4),
+        e.note or '',
+    ) for e in events]
+    return make_csv(headers, rows, f'irs-rendimentos-{label}.csv')
 
 
 if __name__ == '__main__':

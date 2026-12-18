@@ -13,6 +13,7 @@
         <li><a href="{{ url_for('stock_analysis') }}" class="{{ 'active' if request.endpoint == 'stock_analysis' else '' }}">Análise</a></li>
         <li><a href="{{ url_for('dcf') }}" class="{{ 'active' if request.endpoint == 'dcf' else '' }}">DCF</a></li>
         <li><a href="{{ url_for('transactions') }}" class="{{ 'active' if request.endpoint == 'transactions' else '' }}">Histórico</a></li>
+        <li><a href="{{ url_for('analytics') }}" class="{{ 'active' if request.endpoint == 'analytics' else '' }}">Analytics</a></li>
         <li><a href="{{ url_for('alerts') }}" class="{{ 'active' if request.endpoint == 'alerts' else '' }}">Alertas</a></li>
         <li><a href="{{ url_for('comparator') }}" class="{{ 'active' if request.endpoint == 'comparator' else '' }}">Comparador</a></li>
         <li><a href="{{ url_for('chart_page') }}" class="{{ 'active' if request.endpoint == 'chart_page' else '' }}">Gráfico</a></li>

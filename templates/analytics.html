@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="pt">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Analytics &amp; IRS — PortfolioManager</title>
+    {% include '_head_meta.html' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+      .analytics-wrap { width: 92%; max-width: 1320px; margin: 24px auto 48px; }
+
+      .page-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-bottom: 22px;
+      }
+      .page-header h1 { margin: 0; font-size: 26px; text-align: left; }
+      .page-sub { font-size: 13px; color: #7f8c8d; margin-top: 4px; }
+
+      .header-controls {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .year-select {
+        padding: 9px 14px;
+        border: 1.5px solid #dce1e6;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #2c3e50;
+        background: #fff;
+        cursor: pointer;
+      }
+      .btn-export {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 15px;
+        border-radius: 8px;
+        background: #27ae60;
+        color: #fff;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+        transition: background .18s;
+      }
+      .btn-export:hover { background: #219a52; }
+
+      .section-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 26px 0 12px;
+      }
+      .section-title h2 {
+        margin: 0;
+        font-size: 15px;
+        color: #2c3e50;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+      }
+      .section-note { font-size: 12px; color: #7f8c8d; }
+
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 16px;
+        margin-bottom: 18px;
+      }
+      .card {
+        background: #fff;
+        border-radius: 12px;
+        padding: 18px 18px;
+        box-shadow: 0 2px 10px rgba(0,0,0,0.07);
+        border-top: 4px solid #3498db;
+      }
+      .card.green  { border-top-color: #27ae60; }
+      .card.red    { border-top-color: #e74c3c; }
+      .card.purple { border-top-color: #8e44ad; }
+      .card.orange { border-top-color: #e67e22; }
+      .card-label  { font-size: 11px; color: #7f8c8d; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700; margin-bottom: 6px; }
+      .card-value  { font-size: 23px; font-weight: 700; color: #2c3e50; }
+      .card-value.positive { color: #27ae60; }
+      .card-value.negative { color: #e74c3c; }
+      .card-sub    { font-size: 11px; color: #7f8c8d; margin-top: 5px; }
+
+      .panel {
+        background: #fff;
+        border-radius: 12px;
+        padding: 20px;
+        box-shadow: 0 2px 10px rgba(0,0,0,0.07);
+        margin-bottom: 18px;
+      }
+      .panel h3 {
+        margin: 0 0 14px;
+        font-size: 13px;
+        color: #2c3e50;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        border-bottom: 2px solid #3498db;
+        padding-bottom: 7px;
+      }
+
+      .grid-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 18px;
+        margin-bottom: 18px;
+      }
+      .grid-2 > .panel { margin-bottom: 0; }
+
+      .chart-wrap { position: relative; height: 290px; }
+      .chart-wrap.tall { height: 320px; }
+
+      .data-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 480px; }
+      .data-table.compact { min-width: 280px; }
+      .data-table th {
+        text-align: left;
+        padding: 9px 10px;
+        background: #f4f6f9;
+        color: #555;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+      .data-table th.num, .data-table td.num { text-align: right; }
+      .data-table td {
+        padding: 9px 10px;
+        border-bottom: 1px solid #f0f0f0;
+        white-space: nowrap;
+      }
+      .data-table tr:last-child td { border-bottom: none; }
+      .data-table tr:hover td { background: #f8fafc; }
+
+      .sym-link { font-weight: 700; color: #2c3e50; text-decoration: none; }
+      .sym-link:hover { color: #3498db; }
+      .pos { color: #27ae60; font-weight: 600; }
+      .neg { color: #e74c3c; font-weight: 600; }
+      .muted { color: #7f8c8d; font-size: 12px; }
+      .chips { color: #5d6d7e; font-size: 12px; max-width: 210px; overflow: hidden; text-overflow: ellipsis; }
+
+      .status-box {
+        text-align: center;
+        padding: 36px 20px;
+        color: #7f8c8d;
+        font-size: 14px;
+      }
+      .status-box.err { color: #c0392b; background: #fdf2f2; border-radius: 8px; }
+
+      .disclaimer {
+        font-size: 12px;
+        color: #7f8c8d;
+        background: #f4f6f9;
+        padding: 10px 14px;
+        border-radius: 8px;
+        border-left: 3px solid #3498db;
+        margin-top: 8px;
+      }
+
+      @media (max-width: 900px) {
+        .cards { grid-template-columns: repeat(2, 1fr); }
+        .grid-2 { grid-template-columns: 1fr; }
+      }
+      @media (max-width: 560px) {
+        .cards { grid-template-columns: 1fr 1fr; gap: 10px; }
+        .card { padding: 14px 12px; }
+        .card-value { font-size: 18px; }
+        .page-header h1 { font-size: 22px; }
+        .chart-wrap { height: 240px; }
+        .chart-wrap.tall { height: 260px; }
+      }
+    </style>
+  </head>
+  <body>
+    {% include '_nav.html' %}
+
+    <div class="analytics-wrap">
+      <div class="page-header">
+        <div>
+          <h1>Analytics &amp; IRS</h1>
+          <div class="page-sub">Resumo fiscal anual (dividendos, juros e mais-valias), comparação vs S&amp;P 500 e diversificação setorial.</div>
+        </div>
+        <div class="header-controls">
+          <select id="irsYearSelect" class="year-select" aria-label="Filtrar ano fiscal">
+            <option value="">Todos os anos</option>
+          </select>
+          <a id="irsExportBtn" href="/export/irs" class="btn-export">⬇ Exportar IRS CSV</a>
+        </div>
+      </div>
+
+      <!-- ── Secção 1: IRS & Rendimentos ────────────────────────────────────── -->
+      <div class="section-title" style="margin-top:8px">
+        <h2>🧾 IRS &amp; Rendimentos Anuais</h2>
+        <span class="section-note" id="irsRateNote">Conversão USD → EUR a carregar...</span>
+      </div>
+
+      <div class="cards">
+        <div class="card" id="cardIrsRealized">
+          <div class="card-label">Mais-Valias Líquidas</div>
+          <div class="card-value" id="irsNetRealized">—</div>
+          <div class="card-sub" id="irsRealizedSub">—</div>
+        </div>
+        <div class="card green">
+          <div class="card-label">Dividendos</div>
+          <div class="card-value positive" id="irsDividends">—</div>
+          <div class="card-sub" id="irsDivSub">—</div>
+        </div>
+        <div class="card purple">
+          <div class="card-label">Juros &amp; Lending</div>
+          <div class="card-value" id="irsInterest">—</div>
+          <div class="card-sub" id="irsIntSub">Caixa livre + empréstimo ações</div>
+        </div>
+        <div class="card orange" id="cardIrsTotal">
+          <div class="card-label">Total Rendimentos</div>
+          <div class="card-value" id="irsTotal">—</div>
+          <div class="card-sub" id="irsTotalSub">Líquido de taxas ADR</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Resumo Anual (Valores Estimados em EUR)</h3>
+        <div class="table-scroll" id="irsAnnualTable"><div class="status-box">A carregar resumo anual...</div></div>
+        <div class="disclaimer">
+          Nota fiscal: os valores em USD são convertidos à taxa EUR/USD atual apenas para visão consolidada. Para declaração oficial do Anexo J (IRS), utiliza o câmbio oficial do Banco de Portugal à data de cada pagamento/venda e o CSV exportado acima.
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Rendimento Passivo Mensal (Últimos 24 Meses)</h3>
+        <div class="chart-wrap">
+          <canvas id="passiveChart"></canvas>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h3>🏆 Maiores Ganhos Realizados</h3>
+          <div class="table-scroll" id="topWinners"><div class="status-box">A carregar...</div></div>
+        </div>
+        <div class="panel">
+          <h3>📉 Maiores Perdas Realizadas</h3>
+          <div class="table-scroll" id="topLosers"><div class="status-box">A carregar...</div></div>
+        </div>
+      </div>
+
+      <!-- ── Secção 2: Benchmark vs S&P 500 ─────────────────────────────────── -->
+      <div class="section-title">
+        <h2>📈 Benchmark vs S&amp;P 500 (^GSPC)</h2>
+        <span class="section-note">Simulação com os mesmos depósitos e datas</span>
+      </div>
+
+      <div class="cards">
+        <div class="card" id="cardBmYours">
+          <div class="card-label">O Teu XIRR Real</div>
+          <div class="card-value" id="bmYourXirr">—</div>
+          <div class="card-sub" id="bmYourValSub">—</div>
+        </div>
+        <div class="card">
+          <div class="card-label">XIRR S&amp;P 500 (Clone)</div>
+          <div class="card-value" id="bmSpXirr">—</div>
+          <div class="card-sub" id="bmSpValSub">—</div>
+        </div>
+        <div class="card" id="cardBmAlpha">
+          <div class="card-label">Alpha vs S&amp;P 500</div>
+          <div class="card-value" id="bmAlpha">—</div>
+          <div class="card-sub" id="bmDiffSub">—</div>
+        </div>
+        <div class="card orange">
+          <div class="card-label">Capital Depositado Líq.</div>
+          <div class="card-value" id="bmDeposited">—</div>
+          <div class="card-sub">Base de cálculo em EUR</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Evolução: Capital Depositado vs S&amp;P 500 Clone (€)</h3>
+        <div id="bmChartMessage" class="status-box" style="display:none"></div>
+        <div class="chart-wrap tall" id="bmChartContainer">
+          <canvas id="benchmarkChart"></canvas>
+        </div>
+      </div>
+
+      <!-- ── Secção 3: Diversificação por Setor & Indústria ─────────────────── -->
+      <div class="section-title">
+        <h2>🧩 Diversificação por Setor &amp; Indústria</h2>
+        <span class="section-note" id="sectorMetaNote">A consultar setores...</span>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <h3>Alocação por Setor (%)</h3>
+          <div class="chart-wrap tall">
+            <canvas id="sectorChart"></canvas>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Top Indústrias (Valor USD)</h3>
+          <div class="chart-wrap tall">
+            <canvas id="industryChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Detalhe por Setor</h3>
+        <div class="table-scroll" id="sectorTable"><div class="status-box">A carregar setores...</div></div>
+      </div>
+    </div>
+
+    <script>
+      const PALETTE = [
+        '#3498db','#27ae60','#e67e22','#8e44ad','#e74c3c',
+        '#1abc9c','#f39c12','#2980b9','#16a085','#d35400',
+        '#c0392b','#2471a3','#7f8c8d','#2ecc71','#9b59b6'
+      ];
+
+      let passiveChart = null;
+      let benchmarkChart = null;
+      let sectorChart = null;
+      let industryChart = null;
+
+      function fmtEur(val, signed = false) {
+        if (val === null || val === undefined || isNaN(val)) return '—';
+        const num = Number(val);
+        const sign = num < 0 ? '-' : (signed && num > 0 ? '+' : '');
+        return sign + '€' + Math.abs(num).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+
+      function fmtUsd(val) {
+        if (val === null || val === undefined || isNaN(val)) return '—';
+        const num = Number(val);
+        const sign = num < 0 ? '-' : '';
+        return sign + '$' + Math.abs(num).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+
+      function fmtPct(val, signed = true, suffix = '%') {
+        if (val === null || val === undefined || isNaN(val)) return '—';
+        const num = Number(val);
+        const sign = signed && num > 0 ? '+' : '';
+        return sign + num.toFixed(2) + suffix;
+      }
+
+      async function loadIrs(year = '') {
+        const url = year ? `/api/analytics/irs?year=${encodeURIComponent(year)}` : '/api/analytics/irs';
+        document.getElementById('irsExportBtn').href = year ? `/export/irs?year=${encodeURIComponent(year)}` : '/export/irs';
+
+        try {
+          const res = await apiFetch(url);
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Erro ao carregar dados IRS.');
+
+          // Atualizar dropdown de anos preservando seleção
+          const sel = document.getElementById('irsYearSelect');
+          const curVal = year || '';
+          const yrs = data.available_years || [];
+          sel.innerHTML = '<option value="">Todos os anos</option>' +
+            yrs.map(y => `<option value="${y}">${y}</option>`).join('');
+          sel.value = curVal;
+
+          document.getElementById('irsRateNote').textContent =
+            `EUR/USD ${(data.eurusd_rate || 0).toFixed(4)} · ${curVal ? 'Ano ' + curVal : 'Todos os anos'}`;
+
+          const t = data.totals || {};
+          const netReal = Number(t.net_realized_eur || 0);
+          const realEl = document.getElementById('irsNetRealized');
+          realEl.textContent = fmtEur(netReal, true);
+          realEl.className = 'card-value ' + (netReal >= 0 ? 'positive' : 'negative');
+          document.getElementById('cardIrsRealized').className = 'card ' + (netReal >= 0 ? 'green' : 'red');
+          document.getElementById('irsRealizedSub').textContent =
+            `${t.sells_count || 0} vendas · +${fmtEur(t.realized_gains_eur)} / ${fmtEur(t.realized_losses_eur)}`;
+
+          document.getElementById('irsDividends').textContent = fmtEur(t.dividends_eur);
+          document.getElementById('irsDivSub').textContent =
+            `${t.dividends_count || 0} pagamentos · Ret. fonte: ${fmtUsd(t.withholding_tax_usd)}`;
+
+          document.getElementById('irsInterest').textContent = fmtEur(t.interest_eur);
+          document.getElementById('irsIntSub').textContent =
+            `Taxas ADR: ${fmtEur(t.adr_fees_eur)}`;
+
+          const totEur = Number(t.total_eur || 0);
+          const totEl = document.getElementById('irsTotal');
+          totEl.textContent = fmtEur(totEur, true);
+          totEl.className = 'card-value ' + (totEur >= 0 ? 'positive' : 'negative');
+          document.getElementById('cardIrsTotal').className = 'card ' + (totEur >= 0 ? 'green' : 'red');
+
+          renderIrsAnnualTable(data.by_year || []);
+          renderPassiveChart(data.monthly_passive || []);
+          renderPnlMiniTable('topWinners', data.top_winners || [], true);
+          renderPnlMiniTable('topLosers', data.top_losers || [], false);
+        } catch (err) {
+          document.getElementById('irsAnnualTable').innerHTML =
+            `<div class="status-box err">${escapeHtml(err.message || 'Erro ao carregar IRS.')}</div>`;
+        }
+      }
+
+      function renderIrsAnnualTable(rows) {
+        const el = document.getElementById('irsAnnualTable');
+        if (!rows.length) {
+          el.innerHTML = '<div class="status-box">Sem eventos de rendimento ou mais-valias registados. Importa o CSV da Trading 212 para preencher.</div>';
+          return;
+        }
+        const body = rows.map(r => {
+          const netCls = r.net_realized_eur >= 0 ? 'pos' : 'neg';
+          const totCls = r.total_eur >= 0 ? 'pos' : 'neg';
+          return `<tr>
+            <td><strong>${r.year}</strong></td>
+            <td class="num">${fmtEur(r.dividends_eur)} <span class="muted">(${r.dividends_count})</span></td>
+            <td class="num muted">${fmtUsd(r.withholding_tax_usd)}</td>
+            <td class="num">${fmtEur(r.interest_eur)}</td>
+            <td class="num muted">${fmtEur(r.adr_fees_eur)}</td>
+            <td class="num pos">${fmtEur(r.realized_gains_eur)}</td>
+            <td class="num neg">${fmtEur(r.realized_losses_eur)}</td>
+            <td class="num ${netCls}">${fmtEur(r.net_realized_eur, true)} <span class="muted">(${r.sells_count})</span></td>
+            <td class="num ${totCls}"><strong>${fmtEur(r.total_eur, true)}</strong></td>
+          </tr>`;
+        }).join('');
+        el.innerHTML = `<table class="data-table">
+          <thead>
+            <tr>
+              <th>Ano</th>
+              <th class="num">Dividendos</th>
+              <th class="num">Ret. Fonte (USD)</th>
+              <th class="num">Juros &amp; Lending</th>
+              <th class="num">Taxas ADR</th>
+              <th class="num">Ganhos</th>
+              <th class="num">Perdas</th>
+              <th class="num">Líquido Vendas</th>
+              <th class="num">Total €</th>
+            </tr>
+          </thead>
+          <tbody>${body}</tbody>
+        </table>`;
+      }
+
+      function renderPassiveChart(series) {
+        if (passiveChart) { passiveChart.destroy(); passiveChart = null; }
+        const ctx = document.getElementById('passiveChart').getContext('2d');
+        passiveChart = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: series.map(x => x.month),
+            datasets: [
+              {
+                label: 'Dividendos (€)',
+                data: series.map(x => x.dividends_eur),
+                backgroundColor: '#27ae60',
+                borderRadius: 4,
+              },
+              {
+                label: 'Juros & Lending (€)',
+                data: series.map(x => x.interest_eur),
+                backgroundColor: '#8e44ad',
+                borderRadius: 4,
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+              x: { stacked: true, grid: { display: false } },
+              y: {
+                stacked: true,
+                ticks: { callback: v => '€' + Number(v).toFixed(0) }
+              }
+            },
+            plugins: {
+              tooltip: {
+                callbacks: {
+                  label: c => ` ${c.dataset.label}: ${fmtEur(c.parsed.y)}`
+                }
+              }
+            }
+          }
+        });
+      }
+
+      function renderPnlMiniTable(elId, rows, isWinner) {
+        const el = document.getElementById(elId);
+        if (!rows.length) {
+          el.innerHTML = `<div class="status-box">${isWinner ? 'Sem ganhos realizados.' : 'Sem perdas realizadas.'}</div>`;
+          return;
+        }
+        const body = rows.map(r => `<tr>
+          <td><a class="sym-link" href="/stock_analysis?symbol=${encodeURIComponent(r.symbol)}">${escapeHtml(r.symbol)}</a></td>
+          <td class="num muted">${r.trades}</td>
+          <td class="num ${isWinner ? 'pos' : 'neg'}">${fmtEur(r.net_eur, true)}</td>
+        </tr>`).join('');
+        el.innerHTML = `<table class="data-table compact">
+          <thead>
+            <tr><th>Ticker</th><th class="num">Vendas</th><th class="num">Resultado €</th></tr>
+          </thead>
+          <tbody>${body}</tbody>
+        </table>`;
+      }
+
+      async function loadBenchmark() {
+        try {
+          const res = await apiFetch('/api/analytics/benchmark');
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.error || 'Erro ao carregar benchmark.');
+
+          const yourX = d.your_xirr_pct;
+          const spX = d.sp500_xirr_pct;
+          const alpha = d.alpha_xirr_pp;
+
+          const yourEl = document.getElementById('bmYourXirr');
+          yourEl.textContent = yourX !== null && yourX !== undefined ? fmtPct(yourX) : '—';
+          if (yourX !== null && yourX !== undefined) {
+            yourEl.className = 'card-value ' + (yourX >= 0 ? 'positive' : 'negative');
+            document.getElementById('cardBmYours').className = 'card ' + (yourX >= 0 ? 'green' : 'red');
+          }
+          document.getElementById('bmYourValSub').textContent = `Valor atual: ${fmtEur(d.your_value_eur)}`;
+
+          document.getElementById('bmSpXirr').textContent = spX !== null && spX !== undefined ? fmtPct(spX) : '—';
+          document.getElementById('bmSpValSub').textContent =
+            d.sp500_terminal_eur !== null && d.sp500_terminal_eur !== undefined
+              ? `Clone hoje: ${fmtEur(d.sp500_terminal_eur)}`
+              : '—';
+
+          const alphaEl = document.getElementById('bmAlpha');
+          if (alpha !== null && alpha !== undefined) {
+            alphaEl.textContent = fmtPct(alpha, true, ' pp');
+            alphaEl.className = 'card-value ' + (alpha >= 0 ? 'positive' : 'negative');
+            document.getElementById('cardBmAlpha').className = 'card ' + (alpha >= 0 ? 'green' : 'red');
+          } else {
+            alphaEl.textContent = '—';
+          }
+          document.getElementById('bmDiffSub').textContent =
+            d.diff_eur !== null && d.diff_eur !== undefined
+              ? `Diferença hoje: ${fmtEur(d.diff_eur, true)}`
+              : '—';
+
+          document.getElementById('bmDeposited').textContent = fmtEur(d.net_deposited_eur);
+
+          const msgEl = document.getElementById('bmChartMessage');
+          const contEl = document.getElementById('bmChartContainer');
+          if (!d.has_benchmark || !(d.dates || []).length) {
+            contEl.style.display = 'none';
+            msgEl.style.display = 'block';
+            msgEl.textContent = d.message || 'Sem dados suficientes para desenhar o gráfico de benchmark.';
+            return;
+          }
+          msgEl.style.display = 'none';
+          contEl.style.display = 'block';
+
+          if (benchmarkChart) { benchmarkChart.destroy(); benchmarkChart = null; }
+          const n = d.dates.length;
+          const yourPointSeries = new Array(n).fill(null);
+          yourPointSeries[n - 1] = d.your_value_eur;
+
+          const ctx = document.getElementById('benchmarkChart').getContext('2d');
+          benchmarkChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+              labels: d.dates,
+              datasets: [
+                {
+                  label: 'Capital Depositado Líq. (€)',
+                  data: d.net_deposited_series,
+                  borderColor: '#7f8c8d',
+                  backgroundColor: 'rgba(127,140,141,0.08)',
+                  borderDash: [5, 4],
+                  borderWidth: 2,
+                  tension: 0.15,
+                  pointRadius: 0,
+                  fill: true,
+                },
+                {
+                  label: 'S&P 500 Clone (€)',
+                  data: d.sp500_clone_series,
+                  borderColor: '#3498db',
+                  backgroundColor: 'rgba(52,152,219,0.12)',
+                  borderWidth: 2.5,
+                  tension: 0.2,
+                  pointRadius: 2,
+                  fill: true,
+                },
+                {
+                  label: 'A Tua Conta Hoje (€)',
+                  data: yourPointSeries,
+                  borderColor: '#27ae60',
+                  backgroundColor: '#27ae60',
+                  pointRadius: 7,
+                  pointHoverRadius: 9,
+                  showLine: false,
+                }
+              ]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              interaction: { mode: 'index', intersect: false },
+              scales: {
+                x: { grid: { display: false }, ticks: { maxTicksLimit: 12 } },
+                y: { ticks: { callback: v => '€' + Number(v).toLocaleString('pt-PT') } }
+              },
+              plugins: {
+                tooltip: {
+                  callbacks: {
+                    label: c => c.parsed.y !== null ? ` ${c.dataset.label}: ${fmtEur(c.parsed.y)}` : null
+                  }
+                }
+              }
+            }
+          });
+        } catch (err) {
+          document.getElementById('bmChartContainer').style.display = 'none';
+          const msgEl = document.getElementById('bmChartMessage');
+          msgEl.style.display = 'block';
+          msgEl.className = 'status-box err';
+          msgEl.textContent = err.message || 'Erro ao carregar benchmark.';
+        }
+      }
+
+      async function loadSectors() {
+        try {
+          const res = await apiFetch('/api/analytics/sectors');
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.error || 'Erro ao carregar setores.');
+
+          const sectors = d.sectors || [];
+          const industries = d.industries || [];
+          document.getElementById('sectorMetaNote').textContent =
+            `${d.total_positions || 0} posições · Total ${fmtUsd(d.total_value_usd)} · Cache: ${d.cached_count || 0} | Novos: ${d.fetched_count || 0}`;
+
+          if (!sectors.length) {
+            document.getElementById('sectorTable').innerHTML = '<div class="status-box">Sem posições abertas no portfólio.</div>';
+            return;
+          }
+
+          if (sectorChart) { sectorChart.destroy(); sectorChart = null; }
+          const sCtx = document.getElementById('sectorChart').getContext('2d');
+          sectorChart = new Chart(sCtx, {
+            type: 'doughnut',
+            data: {
+              labels: sectors.map(s => s.sector),
+              datasets: [{
+                data: sectors.map(s => s.value_usd),
+                backgroundColor: sectors.map((_, i) => PALETTE[i % PALETTE.length]),
+                borderColor: '#fff',
+                borderWidth: 2,
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { position: 'right', labels: { boxWidth: 12, font: { size: 12 } } },
+                tooltip: {
+                  callbacks: {
+                    label: c => {
+                      const s = sectors[c.dataIndex];
+                      return ` ${s.sector}: ${fmtUsd(s.value_usd)} (${s.weight_pct.toFixed(1)}%)`;
+                    }
+                  }
+                }
+              }
+            }
+          });
+
+          if (industryChart) { industryChart.destroy(); industryChart = null; }
+          const iCtx = document.getElementById('industryChart').getContext('2d');
+          industryChart = new Chart(iCtx, {
+            type: 'bar',
+            data: {
+              labels: industries.map(i => i.industry),
+              datasets: [{
+                label: 'Valor (USD)',
+                data: industries.map(i => i.value_usd),
+                backgroundColor: '#3498db',
+                borderRadius: 4,
+              }]
+            },
+            options: {
+              indexAxis: 'y',
+              responsive: true,
+              maintainAspectRatio: false,
+              scales: {
+                x: { ticks: { callback: v => '$' + Number(v).toLocaleString('pt-PT') } },
+                y: { grid: { display: false }, ticks: { font: { size: 11 } } }
+              },
+              plugins: {
+                legend: { display: false },
+                tooltip: {
+                  callbacks: {
+                    label: c => {
+                      const item = industries[c.dataIndex];
+                      return ` ${fmtUsd(item.value_usd)} (${item.weight_pct.toFixed(1)}% · ${item.count} ativos)`;
+                    }
+                  }
+                }
+              }
+            }
+          });
+
+          const rowsHtml = sectors.map((s, idx) => `<tr>
+            <td><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${PALETTE[idx % PALETTE.length]};margin-right:7px"></span><strong>${escapeHtml(s.sector)}</strong></td>
+            <td class="num">${s.count}</td>
+            <td class="num">${fmtUsd(s.value_usd)}</td>
+            <td class="num"><strong>${s.weight_pct.toFixed(2)}%</strong></td>
+            <td class="chips">${(s.top_symbols || []).map(escapeHtml).join(', ')}</td>
+          </tr>`).join('');
+          document.getElementById('sectorTable').innerHTML = `<table class="data-table">
+            <thead>
+              <tr>
+                <th>Setor</th>
+                <th class="num">Ativos</th>
+                <th class="num">Valor USD</th>
+                <th class="num">Peso %</th>
+                <th>Principais Tickers</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>`;
+        } catch (err) {
+          document.getElementById('sectorTable').innerHTML =
+            `<div class="status-box err">${escapeHtml(err.message || 'Erro ao carregar setores.')}</div>`;
+        }
+      }
+
+      document.addEventListener('DOMContentLoaded', () => {
+        document.getElementById('irsYearSelect').addEventListener('change', e => {
+          loadIrs(e.target.value);
+        });
+        Promise.allSettled([loadIrs(''), loadBenchmark(), loadSectors()]);
+      });
+    </script>
+  </body>
+</html>
