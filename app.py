@@ -97,6 +97,20 @@ class Watchlist(db.Model):
     added_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
 
+class CashFlow(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    action = db.Column(db.String(15), nullable=False)  # 'deposito' ou 'levantamento'
+    amount = db.Column(db.Float, nullable=False)
+    currency = db.Column(db.String(5), nullable=False, default='EUR')  # 'EUR' ou 'USD'
+    note = db.Column(db.String(160), nullable=True)
+    date = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class AccountState(db.Model):
+    key = db.Column(db.String(50), primary_key=True)
+    value = db.Column(db.String(120), nullable=False)
+
+
 @login_manager.user_loader
 def load_user(user_id):
     try:
@@ -195,6 +209,158 @@ def _fetch_prices_parallel(symbols):
     with ThreadPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(_fetch_latest_price, unique))
     return dict(zip(unique, results))
+
+
+def _get_cash_balance():
+    res = {'eur': 0.0, 'usd': 0.0}
+    for field, key in (('eur', 'free_cash_eur'), ('usd', 'free_cash_usd')):
+        row = db.session.get(AccountState, key)
+        if row:
+            val = parse_optional_float(row.value)
+            if val is not None and val >= 0:
+                res[field] = round(val, 2)
+    return res
+
+
+def _set_cash_balance(eur, usd):
+    for key, val in (('free_cash_eur', max(0.0, float(eur))), ('free_cash_usd', max(0.0, float(usd)))):
+        row = db.session.get(AccountState, key)
+        if row:
+            row.value = f"{val:.2f}"
+        else:
+            db.session.add(AccountState(key=key, value=f"{val:.2f}"))
+
+
+def _get_eurusd_rate():
+    rate = _fetch_latest_price('EURUSD=X')
+    if rate is not None and rate > 0.2:
+        return float(rate)
+    return 1.08
+
+
+def calculate_xirr(cashflows):
+    """Calcula XIRR (TIR anualizada em %) via bissecção robusta.
+
+    cashflows: lista de (datetime, amount). Saídas do investidor (depósitos/compras)
+    negativas; entradas (levantamentos/vendas/valor atual) positivas.
+    """
+    if not cashflows or len(cashflows) < 2:
+        return None
+    ordered = sorted(cashflows, key=lambda x: x[0])
+    if (ordered[-1][0] - ordered[0][0]).total_seconds() < 86400:
+        return None
+    has_neg = any(a < 0 for _, a in ordered)
+    has_pos = any(a > 0 for _, a in ordered)
+    if not (has_neg and has_pos):
+        return None
+
+    d0 = ordered[0][0]
+    years = [((d - d0).total_seconds() / 86400.0) / 365.0 for d, _ in ordered]
+    amts = [float(a) for _, a in ordered]
+
+    def npv(r):
+        return sum(a / ((1.0 + r) ** t) for a, t in zip(amts, years))
+
+    lo, hi = -0.9999, 10.0
+    try:
+        f_lo, f_hi = npv(lo), npv(hi)
+        while f_lo * f_hi > 0 and hi < 1000.0:
+            hi *= 2.0
+            f_hi = npv(hi)
+        if f_lo * f_hi > 0:
+            return None
+        for _ in range(100):
+            mid = (lo + hi) / 2.0
+            f_mid = npv(mid)
+            if abs(f_mid) < 1e-7 or (hi - lo) < 1e-9:
+                return round(mid * 100.0, 2)
+            if f_lo * f_mid <= 0:
+                hi, f_hi = mid, f_mid
+            else:
+                lo, f_lo = mid, f_mid
+        return round(((lo + hi) / 2.0) * 100.0, 2)
+    except (OverflowError, ZeroDivisionError, ValueError):
+        return None
+
+
+def _compute_xirr_summary(current_portfolio_value_usd):
+    eurusd = _get_eurusd_rate()
+    cash_bal = _get_cash_balance()
+    cur_usd = float(current_portfolio_value_usd or 0.0)
+    cfs = CashFlow.query.order_by(CashFlow.date.asc()).all()
+
+    if cfs:
+        total_dep = 0.0
+        total_wd = 0.0
+        dep_count = 0
+        wd_count = 0
+        flows = []
+        for cf in cfs:
+            amt_eur = cf.amount if (cf.currency or 'EUR').upper() == 'EUR' else (cf.amount / eurusd)
+            if cf.action == 'deposito':
+                total_dep += amt_eur
+                dep_count += 1
+                flows.append((cf.date, -amt_eur))
+            elif cf.action == 'levantamento':
+                total_wd += amt_eur
+                wd_count += 1
+                flows.append((cf.date, amt_eur))
+
+        portfolio_value_eur = cur_usd / eurusd
+        free_cash_total_eur = cash_bal['eur'] + (cash_bal['usd'] / eurusd)
+        total_account_value_eur = portfolio_value_eur + free_cash_total_eur
+        flows.append((datetime.utcnow(), total_account_value_eur))
+
+        xirr_pct = calculate_xirr(flows)
+        net_deposited = total_dep - total_wd
+        total_profit_eur = total_account_value_eur - net_deposited
+        total_profit_pct = (total_profit_eur / net_deposited * 100.0) if net_deposited > 0 else 0.0
+
+        return {
+            'source': 'cashflows',
+            'currency': 'EUR',
+            'eurusd_rate': round(eurusd, 4),
+            'xirr_pct': xirr_pct,
+            'total_deposited': round(total_dep, 2),
+            'total_withdrawn': round(total_wd, 2),
+            'net_deposited': round(net_deposited, 2),
+            'portfolio_value_eur': round(portfolio_value_eur, 2),
+            'free_cash_eur': round(cash_bal['eur'], 2),
+            'free_cash_usd': round(cash_bal['usd'], 2),
+            'total_account_value_eur': round(total_account_value_eur, 2),
+            'total_profit_eur': round(total_profit_eur, 2),
+            'total_profit_pct': round(total_profit_pct, 2),
+            'deposits_count': dep_count,
+            'withdrawals_count': wd_count,
+        }
+
+    # Fallback: XIRR baseado nas transações de compra/venda em USD
+    txs = Transaction.query.order_by(Transaction.date.asc()).all()
+    flows = []
+    for t in txs:
+        if t.action == 'compra':
+            flows.append((t.date, -float(t.total)))
+        elif t.action == 'venda':
+            flows.append((t.date, float(t.total)))
+    if flows:
+        flows.append((datetime.utcnow(), cur_usd))
+    return {
+        'source': 'transactions',
+        'currency': 'USD',
+        'eurusd_rate': round(eurusd, 4),
+        'xirr_pct': calculate_xirr(flows),
+        'total_deposited': 0.0,
+        'total_withdrawn': 0.0,
+        'net_deposited': 0.0,
+        'portfolio_value_eur': round(cur_usd / eurusd, 2),
+        'free_cash_eur': round(cash_bal['eur'], 2),
+        'free_cash_usd': round(cash_bal['usd'], 2),
+        'total_account_value_eur': round((cur_usd + cash_bal['usd']) / eurusd + cash_bal['eur'], 2),
+        'total_profit_eur': 0.0,
+        'total_profit_pct': 0.0,
+        'deposits_count': 0,
+        'withdrawals_count': 0,
+    }
 
 
 # ── Healthcheck (público para Render) ────────────────────────────────────────
@@ -500,7 +666,8 @@ def portfolio_summary():
     if not stocks:
         return jsonify({
             'total_invested': 0, 'current_value': 0,
-            'profit_loss': 0, 'profit_loss_pct': 0, 'stocks': []
+            'profit_loss': 0, 'profit_loss_pct': 0, 'stocks': [],
+            'xirr_summary': _compute_xirr_summary(0.0),
         })
 
     grouped = defaultdict(lambda: {'quantity': 0.0, 'total_cost': 0.0})
@@ -547,7 +714,117 @@ def portfolio_summary():
         'profit_loss': round(profit_loss, 2),
         'profit_loss_pct': round(profit_loss_pct, 2),
         'stocks': stock_list,
+        'xirr_summary': _compute_xirr_summary(current_value),
     })
+
+
+# ── APIs de XIRR, Depósitos em Numerário & Caixa Livre ───────────────────────
+
+@app.route('/api/xirr', methods=['POST'])
+@login_required
+def api_xirr():
+    data = get_json_body()
+    val = parse_optional_float(data.get('current_value_usd'))
+    if val is None or val < 0:
+        val = 0.0
+    return jsonify(_compute_xirr_summary(val))
+
+
+@app.route('/api/cashflows', methods=['GET'])
+@login_required
+def get_cashflows():
+    eurusd = _get_eurusd_rate()
+    cash_bal = _get_cash_balance()
+    cfs = CashFlow.query.order_by(CashFlow.date.desc()).all()
+    total_dep_eur = 0.0
+    total_wd_eur = 0.0
+    rows = []
+    for cf in cfs:
+        ccy = (cf.currency or 'EUR').upper()
+        amt_eur = cf.amount if ccy == 'EUR' else (cf.amount / eurusd)
+        if cf.action == 'deposito':
+            total_dep_eur += amt_eur
+        elif cf.action == 'levantamento':
+            total_wd_eur += amt_eur
+        rows.append({
+            'id': cf.id,
+            'action': cf.action,
+            'amount': round(cf.amount, 2),
+            'currency': ccy,
+            'note': cf.note or '',
+            'date': cf.date.strftime('%d/%m/%Y %H:%M'),
+            'date_iso': cf.date.strftime('%Y-%m-%dT%H:%M:%S'),
+        })
+    return jsonify({
+        'cashflows': rows,
+        'total_deposited_eur': round(total_dep_eur, 2),
+        'total_withdrawn_eur': round(total_wd_eur, 2),
+        'net_deposited_eur': round(total_dep_eur - total_wd_eur, 2),
+        'free_cash_eur': cash_bal['eur'],
+        'free_cash_usd': cash_bal['usd'],
+        'eurusd_rate': round(eurusd, 4),
+    })
+
+
+@app.route('/api/cashflows', methods=['POST'])
+@login_required
+def add_cashflow():
+    data = get_json_body()
+    action = str(data.get('action', '')).strip().lower()
+    amount = parse_positive_float(data.get('amount'))
+    currency = str(data.get('currency', 'EUR')).strip().upper()
+    note = str(data.get('note', '')).strip()[:160]
+
+    if action not in ('deposito', 'levantamento') or amount is None or currency not in ('EUR', 'USD'):
+        return jsonify({'error': 'Dados inválidos (tipo deposito/levantamento, valor > 0 e moeda EUR/USD).'}), 400
+
+    cf_date = datetime.utcnow()
+    if data.get('date'):
+        try:
+            cf_date = datetime.fromisoformat(str(data['date']).replace('Z', ''))
+        except ValueError:
+            return jsonify({'error': 'Formato de data inválido.'}), 400
+
+    try:
+        cf = CashFlow(action=action, amount=round(amount, 4), currency=currency, note=note, date=cf_date)
+        db.session.add(cf)
+        db.session.commit()
+        return jsonify({'message': 'Movimento de numerário registado.', 'id': cf.id}), 201
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/cashflows/<int:cf_id>', methods=['DELETE'])
+@login_required
+def delete_cashflow(cf_id):
+    cf = db.session.get(CashFlow, cf_id)
+    if not cf:
+        return jsonify({'error': 'Movimento não encontrado.'}), 404
+    try:
+        db.session.delete(cf)
+        db.session.commit()
+        return jsonify({'message': 'Movimento removido.'}), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/cash_balance', methods=['PUT'])
+@login_required
+def update_cash_balance():
+    data = get_json_body()
+    eur = parse_optional_float(data.get('free_cash_eur'))
+    usd = parse_optional_float(data.get('free_cash_usd'))
+    if eur is None or eur < 0 or usd is None or usd < 0:
+        return jsonify({'error': 'Valores de caixa inválidos (devem ser >= 0).'}), 400
+    try:
+        _set_cash_balance(eur, usd)
+        db.session.commit()
+        return jsonify({'message': 'Saldo de caixa atualizado.', **_get_cash_balance()}), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
 
 
 # ── APIs de Transações ───────────────────────────────────────────────────────
@@ -983,6 +1260,14 @@ def export_backup():
             'created_at': a.created_at.isoformat(),
             'triggered_at': a.triggered_at.isoformat() if a.triggered_at else None,
         } for a in PriceAlert.query.all()],
+        'cashflows': [{
+            'action': cf.action,
+            'amount': cf.amount,
+            'currency': cf.currency,
+            'note': cf.note or '',
+            'date': cf.date.isoformat(),
+        } for cf in CashFlow.query.order_by(CashFlow.date.asc()).all()],
+        'cash_balance': _get_cash_balance(),
     }
     filename = f"portfoliomanager-backup-{datetime.utcnow().strftime('%Y%m%d')}.json"
     return Response(
@@ -996,14 +1281,14 @@ def export_backup():
 @login_required
 def import_backup():
     data = get_json_body()
-    if not data or not any(k in data for k in ('stocks', 'transactions', 'watchlist', 'alerts')):
+    if not data or not any(k in data for k in ('stocks', 'transactions', 'watchlist', 'alerts', 'cashflows', 'cash_balance')):
         return jsonify({'error': 'Ficheiro de backup JSON inválido.'}), 400
 
     mode = str(data.get('mode', 'replace')).lower()
     if mode not in ('replace', 'merge'):
         mode = 'replace'
 
-    counts = {'stocks': 0, 'transactions': 0, 'watchlist': 0, 'alerts': 0}
+    counts = {'stocks': 0, 'transactions': 0, 'watchlist': 0, 'alerts': 0, 'cashflows': 0}
 
     try:
         if mode == 'replace':
@@ -1011,6 +1296,8 @@ def import_backup():
             Transaction.query.delete()
             Watchlist.query.delete()
             PriceAlert.query.delete()
+            if 'cashflows' in data:
+                CashFlow.query.delete()
 
         for item in data.get('stocks', []) or []:
             if not isinstance(item, dict):
@@ -1091,6 +1378,35 @@ def import_backup():
                 ))
                 counts['alerts'] += 1
 
+        for item in data.get('cashflows', []) or []:
+            if not isinstance(item, dict):
+                continue
+            action = str(item.get('action', '')).strip().lower()
+            amount = parse_positive_float(item.get('amount'))
+            currency = str(item.get('currency', 'EUR')).strip().upper()
+            if action in ('deposito', 'levantamento') and amount is not None and currency in ('EUR', 'USD'):
+                dt = datetime.utcnow()
+                if item.get('date'):
+                    try:
+                        dt = datetime.fromisoformat(str(item['date']).replace('Z', ''))
+                    except ValueError:
+                        pass
+                db.session.add(CashFlow(
+                    action=action,
+                    amount=round(amount, 4),
+                    currency=currency,
+                    note=str(item.get('note', '')).strip()[:160],
+                    date=dt,
+                ))
+                counts['cashflows'] += 1
+
+        cb = data.get('cash_balance')
+        if isinstance(cb, dict):
+            cb_eur = parse_optional_float(cb.get('eur'))
+            cb_usd = parse_optional_float(cb.get('usd'))
+            if cb_eur is not None and cb_eur >= 0 and cb_usd is not None and cb_usd >= 0:
+                _set_cash_balance(cb_eur, cb_usd)
+
         db.session.commit()
         return jsonify({'message': 'Backup restaurado com sucesso!', 'imported': counts}), 200
     except Exception as e:
@@ -1157,6 +1473,15 @@ def export_alerts():
         a.triggered_at.strftime('%d/%m/%Y %H:%M') if a.triggered_at else '',
     ) for a in alerts_list]
     return make_csv(headers, rows, 'alertas.csv')
+
+
+@app.route('/export/cashflows')
+@login_required
+def export_cashflows():
+    cfs = CashFlow.query.order_by(CashFlow.date.desc()).all()
+    headers = ['Data', 'Tipo', 'Valor', 'Moeda', 'Nota']
+    rows = [(cf.date.strftime('%d/%m/%Y %H:%M'), cf.action, cf.amount, cf.currency, cf.note or '') for cf in cfs]
+    return make_csv(headers, rows, 'depositos.csv')
 
 
 if __name__ == '__main__':

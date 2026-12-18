@@ -58,6 +58,39 @@ function updateSummaryCards() {
     const pctEl = document.getElementById('kpiPct');
     pctEl.textContent = sign(pct) + Math.abs(pct).toFixed(2) + '%';
     pctEl.className   = 'kpi-value ' + (pct >= 0 ? 'pos' : 'neg');
+    return totalCurrent;
+}
+
+let _lastXirrVal = null;
+async function updatePortfolioXirr(totalCurrentUsd) {
+    const xEl = document.getElementById('kpiXirr');
+    const subEl = document.getElementById('kpiXirrSub');
+    if (!xEl) return;
+    if (_lastXirrVal === totalCurrentUsd) return;
+    _lastXirrVal = totalCurrentUsd;
+    try {
+        const res = await apiFetch('/api/xirr', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ current_value_usd: totalCurrentUsd }),
+        });
+        const xs = await res.json();
+        if (xs.xirr_pct !== null && xs.xirr_pct !== undefined && !isNaN(xs.xirr_pct)) {
+            const pos = xs.xirr_pct >= 0;
+            xEl.textContent = (pos ? '+' : '') + xs.xirr_pct.toFixed(2) + '%';
+            xEl.className = 'kpi-value ' + (pos ? 'pos' : 'neg');
+        } else {
+            xEl.textContent = '—';
+            xEl.className = 'kpi-value';
+        }
+        if (xs.source === 'cashflows') {
+            subEl.textContent = `Dep. líq: €${Math.abs(xs.net_deposited || 0).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        } else {
+            subEl.textContent = 'Via transações (USD)';
+        }
+    } catch {
+        xEl.textContent = '—';
+    }
 }
 
 // ── Portfolio percentages (P/L + % Port.) ────────────────────────────────────
@@ -93,8 +126,11 @@ function updatePortfolioPercentages() {
         row.cells[7].textContent = portPct.toFixed(2) + '%';
     });
 
-    updateSummaryCards();
+    const totalCurrent = updateSummaryCards();
     updateChartFromTable();
+    if (rows.length && !tbody.querySelector('.spinner-sm')) {
+        updatePortfolioXirr(totalCurrent);
+    }
 }
 
 // ── Modal helpers ─────────────────────────────────────────────────────────────

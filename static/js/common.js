@@ -138,7 +138,7 @@ async function pmRunRestore() {
     } else {
       const c = data.imported || {};
       fb.className = 'pm-pw-feedback success';
-      fb.textContent = `Restaurado: ${c.stocks || 0} ações, ${c.transactions || 0} transações, ${c.watchlist || 0} watchlist, ${c.alerts || 0} alertas.`;
+      fb.textContent = `Restaurado: ${c.stocks || 0} ações, ${c.transactions || 0} transações, ${c.cashflows || 0} depósitos, ${c.watchlist || 0} watchlist, ${c.alerts || 0} alertas.`;
       setTimeout(() => window.location.reload(), 1100);
     }
   } catch (err) {

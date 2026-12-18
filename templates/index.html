@@ -89,6 +89,27 @@
       .card-value  { font-size: 24px; font-weight: 700; color: #2c3e50; }
       .card-value.positive { color: #27ae60; }
       .card-value.negative { color: #e74c3c; }
+      .card-sub    { font-size: 11px; color: #7f8c8d; margin-top: 4px; }
+
+      .xirr-section {
+        margin-bottom: 24px;
+      }
+      .xirr-header {
+        display: flex; align-items: center; justify-content: space-between;
+        flex-wrap: wrap; gap: 8px; margin-bottom: 10px;
+      }
+      .xirr-header h2 {
+        margin: 0; font-size: 13px; color: #2c3e50;
+        text-transform: uppercase; letter-spacing: 0.4px;
+      }
+      .xirr-manage-link {
+        font-size: 12px; font-weight: 600; color: #2980b9;
+        text-decoration: none; background: #eaf4fb; padding: 5px 11px;
+        border-radius: 7px; border: 1px solid #d4e8f7;
+      }
+      .xirr-manage-link:hover { background: #3498db; color: #fff; }
+      .card.purple { border-top-color: #8e44ad; }
+      .card.orange { border-top-color: #e67e22; }
 
       /* Fila gráfico + heatmap */
       .viz-row {
@@ -245,6 +266,36 @@
         </div>
       </div>
 
+      <!-- Rentabilidade Real da Conta (XIRR & Depósitos) -->
+      <div class="xirr-section" id="xirrPanel" style="display:none">
+        <div class="xirr-header">
+          <h2>Rentabilidade Real da Conta (XIRR &amp; Depósitos)</h2>
+          <a href="{{ url_for('transactions') }}#cashflows" class="xirr-manage-link">💶 Gerir Depósitos &amp; Caixa →</a>
+        </div>
+        <div class="cards" style="margin-bottom:0">
+          <div class="card purple" id="cardXirr">
+            <div class="card-label">XIRR (TIR Anualizada)</div>
+            <div class="card-value" id="xirrVal">—</div>
+            <div class="card-sub" id="xirrSub">—</div>
+          </div>
+          <div class="card orange">
+            <div class="card-label">Capital Depositado (Líq.)</div>
+            <div class="card-value" id="xirrDeposited">—</div>
+            <div class="card-sub" id="xirrDepSub">—</div>
+          </div>
+          <div class="card">
+            <div class="card-label">Valor Conta (EUR)</div>
+            <div class="card-value" id="xirrAccountVal">—</div>
+            <div class="card-sub" id="xirrAccSub">—</div>
+          </div>
+          <div class="card" id="cardRealPL">
+            <div class="card-label">Lucro Real Global</div>
+            <div class="card-value" id="xirrRealPL">—</div>
+            <div class="card-sub" id="xirrRealPLSub">vs capital depositado</div>
+          </div>
+        </div>
+      </div>
+
       <!-- Gráfico + Heatmap -->
       <div class="viz-row">
         <div class="panel">
@@ -310,6 +361,60 @@
         if (val === null || val === undefined || isNaN(val)) return '—';
         const sign = val < 0 ? '-' : '';
         return sign + '$' + Math.abs(val).toLocaleString('pt-PT', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+      }
+
+      function fmtEur(val) {
+        if (val === null || val === undefined || isNaN(val)) return '—';
+        const sign = val < 0 ? '-' : '';
+        return sign + '€' + Math.abs(val).toLocaleString('pt-PT', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+      }
+
+      function renderXirr(xs) {
+        if (!xs) return;
+        const panel = document.getElementById('xirrPanel');
+        const valEl = document.getElementById('xirrVal');
+        const subEl = document.getElementById('xirrSub');
+        const cardX = document.getElementById('cardXirr');
+
+        if (xs.xirr_pct !== null && xs.xirr_pct !== undefined && !isNaN(xs.xirr_pct)) {
+          const xPos = xs.xirr_pct >= 0;
+          valEl.textContent = (xPos ? '+' : '') + xs.xirr_pct.toFixed(2) + '%';
+          valEl.className = 'card-value ' + (xPos ? 'positive' : 'negative');
+          cardX.className = 'card ' + (xPos ? 'green' : 'red');
+        } else {
+          valEl.textContent = '—';
+          valEl.className = 'card-value';
+          cardX.className = 'card purple';
+        }
+
+        if (xs.source === 'cashflows') {
+          subEl.textContent = 'Rentabilidade anualizada real (EUR)';
+          document.getElementById('xirrDeposited').textContent = fmtEur(xs.net_deposited);
+          document.getElementById('xirrDepSub').textContent =
+            `${xs.deposits_count || 0} depósitos / ${xs.withdrawals_count || 0} levantamentos`;
+          document.getElementById('xirrAccountVal').textContent = fmtEur(xs.total_account_value_eur);
+          document.getElementById('xirrAccSub').textContent =
+            `Ações + Caixa livre · EUR/USD ${(xs.eurusd_rate || 0).toFixed(4)}`;
+
+          const plPos = (xs.total_profit_eur || 0) >= 0;
+          const plEl = document.getElementById('xirrRealPL');
+          plEl.textContent = (plPos ? '+' : '') + fmtEur(xs.total_profit_eur);
+          plEl.className = 'card-value ' + (plPos ? 'positive' : 'negative');
+          document.getElementById('cardRealPL').className = 'card ' + (plPos ? 'green' : 'red');
+          const pctStr = (xs.total_profit_pct >= 0 ? '+' : '') + (xs.total_profit_pct || 0).toFixed(2) + '%';
+          document.getElementById('xirrRealPLSub').textContent = `${pctStr} vs capital depositado`;
+        } else {
+          subEl.textContent = 'Sem depósitos — estimado via transações (USD)';
+          document.getElementById('xirrDeposited').textContent = '—';
+          document.getElementById('xirrDepSub').textContent = 'Adiciona depósitos em Histórico';
+          document.getElementById('xirrAccountVal').textContent = fmtEur(xs.total_account_value_eur);
+          document.getElementById('xirrAccSub').textContent =
+            `EUR/USD ${(xs.eurusd_rate || 0).toFixed(4)}`;
+          document.getElementById('xirrRealPL').textContent = '—';
+          document.getElementById('xirrRealPL').className = 'card-value';
+          document.getElementById('xirrRealPLSub').textContent = 'Sem depósitos registados';
+        }
+        panel.style.display = 'block';
       }
 
       function renderChart(stocks) {
@@ -531,6 +636,7 @@
             document.getElementById('cardPL').className  = 'card ' + (pos ? 'green' : 'red');
             document.getElementById('cardPct').className = 'card ' + (pos ? 'green' : 'red');
 
+            renderXirr(data.xirr_summary);
             renderChart(_dashStocks);
             renderHeatmap(_dashStocks);
             renderTable(_dashStocks);

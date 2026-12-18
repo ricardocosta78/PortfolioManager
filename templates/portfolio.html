@@ -46,7 +46,7 @@
 
     /* KPI cards */
     .kpi-row {
-      display: grid; grid-template-columns: repeat(4, 1fr);
+      display: grid; grid-template-columns: repeat(5, 1fr);
       gap: 14px; margin-bottom: 20px;
     }
     .kpi-card {
@@ -56,6 +56,8 @@
     }
     .kpi-card.kpi-pl   { border-left-color: #2ecc71; }
     .kpi-card.kpi-rent { border-left-color: #9b59b6; }
+    .kpi-card.kpi-xirr { border-left-color: #e67e22; }
+    .kpi-sub { font-size: 11px; color: #7f8c8d; margin-top: 4px; }
     .kpi-label {
       font-size: 11px; text-transform: uppercase; letter-spacing: .6px;
       color: #95a5a6; font-weight: 700; margin-bottom: 6px;
@@ -181,7 +183,7 @@
     .btn-confirm.btn-sell-c { background: #e67e22; }
     .btn-confirm.btn-sell-c:hover { background: #d35400; }
 
-    @media (max-width: 900px) {
+    @media (max-width: 1000px) {
       .kpi-row { grid-template-columns: repeat(2, 1fr); }
       .viz-row { grid-template-columns: 1fr; }
     }
@@ -202,6 +204,7 @@
       <div class="header-actions">
         <button class="btn-primary" id="btnAddStock">+ Adicionar Ação</button>
         <button class="btn-secondary" type="button" onclick="refreshPortfolioPrices()">↻ Atualizar Preços</button>
+        <a class="btn-secondary" href="{{ url_for('transactions') }}#cashflows" style="text-decoration:none">💶 Depósitos</a>
         <a class="btn-export" href="/export/portfolio">⬇ CSV</a>
         <a class="btn-export" style="background:#2980b9" href="/api/backup">💾 Backup JSON</a>
         <button class="btn-secondary" type="button" onclick="pmOpenRestoreModal()">📥 Restaurar</button>
@@ -225,6 +228,11 @@
       <div class="kpi-card kpi-rent">
         <div class="kpi-label">Rentabilidade</div>
         <div class="kpi-value" id="kpiPct">—</div>
+      </div>
+      <div class="kpi-card kpi-xirr">
+        <div class="kpi-label">XIRR (Anual)</div>
+        <div class="kpi-value" id="kpiXirr">—</div>
+        <div class="kpi-sub" id="kpiXirrSub">—</div>
       </div>
     </div>
 

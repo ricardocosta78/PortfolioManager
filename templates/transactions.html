@@ -126,6 +126,30 @@
     }
     .badge.compra { background: #d5f5e3; color: #1e8449; }
     .badge.venda  { background: #fadbd8; color: #922b21; }
+    .badge.deposito { background: #eaf4fb; color: #1f618d; }
+    .badge.levantamento { background: #fef5e7; color: #9c640c; }
+
+    .cf-panel { margin-bottom: 20px; }
+    .cf-header {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 10px; margin-bottom: 14px;
+    }
+    .cf-header h2 { margin: 0; border-bottom: none; padding-bottom: 0; }
+    .cf-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .cf-summary {
+      display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end;
+      padding: 12px 14px; background: #f8fafc; border-radius: 10px;
+      border: 1px solid #edf0f3; margin-bottom: 14px;
+    }
+    .cf-stat { display: flex; flex-direction: column; gap: 3px; min-width: 130px; }
+    .cf-stat-label { font-size: 10px; text-transform: uppercase; color: #7f8c8d; font-weight: 700; letter-spacing: .4px; }
+    .cf-stat-val { font-size: 16px; font-weight: 700; color: #2c3e50; }
+    .cf-cash-box {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end;
+      margin-left: auto;
+    }
+    .cf-cash-box .fg input { width: 105px; padding: 6px 9px; font-size: 13px; }
+    .cf-table-scroll { max-height: 280px; overflow-y: auto; }
 
     .btn-del {
       background: none; border: none; color: #e74c3c;
@@ -220,6 +244,45 @@
       </div>
     </div>
 
+    <!-- Painel: Depósitos & Levantamentos (Base do XIRR) -->
+    <div class="panel cf-panel" id="cashflows">
+      <div class="cf-header">
+        <h2>💶 Depósitos &amp; Levantamentos em Numerário (Base do XIRR)</h2>
+        <div class="cf-actions">
+          <button class="btn-primary" type="button" onclick="openCashFlowModal()">+ Novo Depósito/Levantamento</button>
+          <a class="btn-export" href="/export/cashflows">⬇ CSV Depósitos</a>
+        </div>
+      </div>
+      <div class="cf-summary">
+        <div class="cf-stat">
+          <span class="cf-stat-label">Total Depositado</span>
+          <span class="cf-stat-val pos" id="cfTotalDep">—</span>
+        </div>
+        <div class="cf-stat">
+          <span class="cf-stat-label">Levantamentos</span>
+          <span class="cf-stat-val neg" id="cfTotalWd">—</span>
+        </div>
+        <div class="cf-stat">
+          <span class="cf-stat-label">Capital Líquido</span>
+          <span class="cf-stat-val" id="cfNetDep">—</span>
+        </div>
+        <div class="cf-cash-box">
+          <div class="fg">
+            <label>Caixa Livre (€)</label>
+            <input type="number" id="cfCashEur" step="0.01" min="0" value="0" />
+          </div>
+          <div class="fg">
+            <label>Caixa Livre ($)</label>
+            <input type="number" id="cfCashUsd" step="0.01" min="0" value="0" />
+          </div>
+          <button class="btn-filter" type="button" onclick="saveCashBalance()">Guardar Caixa</button>
+        </div>
+      </div>
+      <div class="table-scroll cf-table-scroll" id="cfTableContainer">
+        <div class="empty" style="padding:20px">A carregar movimentos...</div>
+      </div>
+    </div>
+
     <div class="filters">
       <div class="fg">
         <label>Ticker</label>
@@ -283,6 +346,45 @@
       <div class="modal-actions">
         <button class="btn-cancel" onclick="closeModal()">Cancelar</button>
         <button class="btn-confirm" onclick="confirmAddTx()">Registar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Novo Depósito / Levantamento -->
+  <div id="modalCashFlow" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <h2>Novo Movimento em Numerário</h2>
+      <div class="modal-form">
+        <div class="fg">
+          <label>Tipo</label>
+          <select id="cfType">
+            <option value="deposito">Depósito</option>
+            <option value="levantamento">Levantamento</option>
+          </select>
+        </div>
+        <div class="fg">
+          <label>Moeda</label>
+          <select id="cfCurrency">
+            <option value="EUR">EUR (€)</option>
+            <option value="USD">USD ($)</option>
+          </select>
+        </div>
+        <div class="fg">
+          <label>Valor</label>
+          <input id="cfAmount" type="number" placeholder="ex: 200.00" min="0.01" step="any" />
+        </div>
+        <div class="fg">
+          <label>Data</label>
+          <input id="cfDate" type="datetime-local" />
+        </div>
+        <div class="fg full">
+          <label>Nota (opcional)</label>
+          <input id="cfNote" type="text" placeholder="ex: Bank Transfer" maxlength="160" />
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-cancel" type="button" onclick="closeCashFlowModal()">Cancelar</button>
+        <button class="btn-confirm" type="button" onclick="confirmAddCashFlow()">Registar</button>
       </div>
     </div>
   </div>
@@ -563,13 +665,134 @@
       .catch(() => alert('Erro ao registar transação.'));
     }
 
+    function fmtEurVal(v) {
+      return '€' + Math.abs(parseFloat(v || 0)).toLocaleString('pt-PT', {
+        minimumFractionDigits: 2, maximumFractionDigits: 2
+      });
+    }
+
+    function loadCashFlows() {
+      apiFetch('/api/cashflows')
+        .then(r => r.json())
+        .then(data => {
+          document.getElementById('cfTotalDep').textContent = fmtEurVal(data.total_deposited_eur);
+          document.getElementById('cfTotalWd').textContent  = fmtEurVal(data.total_withdrawn_eur);
+          document.getElementById('cfNetDep').textContent   = fmtEurVal(data.net_deposited_eur);
+          document.getElementById('cfCashEur').value = Number(data.free_cash_eur || 0).toFixed(2);
+          document.getElementById('cfCashUsd').value = Number(data.free_cash_usd || 0).toFixed(2);
+
+          const list = Array.isArray(data.cashflows) ? data.cashflows : [];
+          if (!list.length) {
+            document.getElementById('cfTableContainer').innerHTML =
+              '<div class="empty" style="padding:22px">Sem depósitos registados. Adiciona o primeiro ou importa o backup JSON.</div>';
+            return;
+          }
+          const rows = list.map(cf => {
+            const isDep = cf.action === 'deposito';
+            const sym = cf.currency === 'USD' ? '$' : '€';
+            const valStr = `${isDep ? '+' : '-'}${sym}${Math.abs(cf.amount).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            return `<tr>
+              <td>${escapeHtml(cf.date)}</td>
+              <td><span class="badge ${isDep ? 'deposito' : 'levantamento'}">${isDep ? 'Depósito' : 'Levantamento'}</span></td>
+              <td class="${isDep ? 'pos' : 'neg'}">${valStr}</td>
+              <td>${escapeHtml(cf.currency)}</td>
+              <td>${escapeHtml(cf.note || '—')}</td>
+              <td><button class="btn-del" onclick="deleteCashFlow(${cf.id})" title="Apagar">🗑️</button></td>
+            </tr>`;
+          }).join('');
+
+          document.getElementById('cfTableContainer').innerHTML = `
+            <table>
+              <thead>
+                <tr><th>Data</th><th>Tipo</th><th>Valor</th><th>Moeda</th><th>Nota</th><th></th></tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>`;
+        })
+        .catch(() => {
+          document.getElementById('cfTableContainer').innerHTML =
+            '<div class="empty" style="padding:22px">Erro ao carregar depósitos.</div>';
+        });
+    }
+
+    function saveCashBalance() {
+      const eur = parseFloat(document.getElementById('cfCashEur').value);
+      const usd = parseFloat(document.getElementById('cfCashUsd').value);
+      if (isNaN(eur) || eur < 0 || isNaN(usd) || usd < 0) {
+        alert('Valores de caixa inválidos (devem ser >= 0).');
+        return;
+      }
+      apiFetch('/api/cash_balance', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ free_cash_eur: eur, free_cash_usd: usd }),
+      })
+      .then(r => r.json())
+      .then(d => {
+        if (d.error) { alert(d.error); return; }
+        alert('Saldo de caixa livre guardado!');
+      })
+      .catch(() => alert('Erro ao guardar saldo de caixa.'));
+    }
+
+    function openCashFlowModal() {
+      const now = new Date();
+      now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+      document.getElementById('cfDate').value = now.toISOString().slice(0, 16);
+      document.getElementById('cfType').value = 'deposito';
+      document.getElementById('cfCurrency').value = 'EUR';
+      document.getElementById('cfAmount').value = '';
+      document.getElementById('cfNote').value = '';
+      document.getElementById('modalCashFlow').style.display = 'flex';
+      document.getElementById('cfAmount').focus();
+    }
+
+    function closeCashFlowModal() {
+      document.getElementById('modalCashFlow').style.display = 'none';
+    }
+
+    function confirmAddCashFlow() {
+      const action   = document.getElementById('cfType').value;
+      const currency = document.getElementById('cfCurrency').value;
+      const amount   = parseFloat(document.getElementById('cfAmount').value);
+      const date     = document.getElementById('cfDate').value;
+      const note     = document.getElementById('cfNote').value.trim();
+
+      if (isNaN(amount) || amount <= 0) { alert('Valor inválido.'); return; }
+
+      apiFetch('/api/cashflows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, currency, amount, date, note }),
+      })
+      .then(r => r.json())
+      .then(d => {
+        if (d.error) { alert(d.error); return; }
+        closeCashFlowModal();
+        loadCashFlows();
+      })
+      .catch(() => alert('Erro ao registar movimento.'));
+    }
+
+    function deleteCashFlow(id) {
+      if (!confirm('Apagar este movimento de numerário?')) return;
+      apiFetch(`/api/cashflows/${id}`, { method: 'DELETE' })
+        .then(r => r.json())
+        .then(() => loadCashFlows())
+        .catch(() => alert('Erro ao apagar movimento.'));
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
       loadTransactions();
+      loadCashFlows();
       document.getElementById('fTicker').addEventListener('keydown', e => {
         if (e.key === 'Enter') applyFilter();
       });
       document.getElementById('modalTx').addEventListener('click', e => {
         if (e.target === e.currentTarget) closeModal();
+      });
+      document.getElementById('modalCashFlow').addEventListener('click', e => {
+        if (e.target === e.currentTarget) closeCashFlowModal();
       });
       document.getElementById('mTicker').addEventListener('input', e => {
         e.target.value = e.target.value.toUpperCase();
