@@ -25,6 +25,7 @@ from market_data import (
     search_yahoo_symbols,
 )
 from calculos import calculate_stock_metrics
+from t212_importer import parse_t212_csv_texts
 from valuation import calculate_stock_valuation
 
 app = Flask(__name__)
@@ -109,6 +110,17 @@ class CashFlow(db.Model):
 class AccountState(db.Model):
     key = db.Column(db.String(50), primary_key=True)
     value = db.Column(db.String(120), nullable=False)
+
+
+class IncomeEvent(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    event_type = db.Column(db.String(20), nullable=False)  # dividendo, juro_caixa, lending, taxa_adr, mais_valia
+    symbol = db.Column(db.String(20), nullable=True)
+    amount = db.Column(db.Float, nullable=False)
+    currency = db.Column(db.String(5), nullable=False, default='EUR')
+    withholding_tax = db.Column(db.Float, nullable=True, default=0.0)
+    note = db.Column(db.String(160), nullable=True)
+    date = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
 
 @login_manager.user_loader
@@ -1285,6 +1297,15 @@ def export_backup():
             'date': cf.date.isoformat(),
         } for cf in CashFlow.query.order_by(CashFlow.date.asc()).all()],
         'cash_balance': _get_cash_balance(),
+        'income_events': [{
+            'event_type': ie.event_type,
+            'symbol': ie.symbol or '',
+            'amount': ie.amount,
+            'currency': ie.currency,
+            'withholding_tax': ie.withholding_tax or 0.0,
+            'note': ie.note or '',
+            'date': ie.date.isoformat(),
+        } for ie in IncomeEvent.query.order_by(IncomeEvent.date.asc()).all()],
     }
     filename = f"portfoliomanager-backup-{datetime.utcnow().strftime('%Y%m%d')}.json"
     return Response(
@@ -1298,14 +1319,14 @@ def export_backup():
 @login_required
 def import_backup():
     data = get_json_body()
-    if not data or not any(k in data for k in ('stocks', 'transactions', 'watchlist', 'alerts', 'cashflows', 'cash_balance')):
+    if not data or not any(k in data for k in ('stocks', 'transactions', 'watchlist', 'alerts', 'cashflows', 'cash_balance', 'income_events')):
         return jsonify({'error': 'Ficheiro de backup JSON inválido.'}), 400
 
     mode = str(data.get('mode', 'replace')).lower()
     if mode not in ('replace', 'merge'):
         mode = 'replace'
 
-    counts = {'stocks': 0, 'transactions': 0, 'watchlist': 0, 'alerts': 0, 'cashflows': 0}
+    counts = {'stocks': 0, 'transactions': 0, 'watchlist': 0, 'alerts': 0, 'cashflows': 0, 'income_events': 0}
 
     try:
         if mode == 'replace':
@@ -1315,6 +1336,8 @@ def import_backup():
             PriceAlert.query.delete()
             if 'cashflows' in data:
                 CashFlow.query.delete()
+            if 'income_events' in data:
+                IncomeEvent.query.delete()
 
         for item in data.get('stocks', []) or []:
             if not isinstance(item, dict):
@@ -1424,11 +1447,130 @@ def import_backup():
             if cb_eur is not None and cb_eur >= 0 and cb_usd is not None and cb_usd >= 0:
                 _set_cash_balance(cb_eur, cb_usd)
 
+        for item in data.get('income_events', []) or []:
+            if not isinstance(item, dict):
+                continue
+            ev_type = str(item.get('event_type', '')).strip().lower()[:20]
+            amt = parse_optional_float(item.get('amount'))
+            ccy = str(item.get('currency', 'EUR')).strip().upper()[:5]
+            if ev_type in ('dividendo', 'juro_caixa', 'lending', 'taxa_adr', 'mais_valia') and amt is not None:
+                dt = datetime.utcnow()
+                if item.get('date'):
+                    try:
+                        dt = datetime.fromisoformat(str(item['date']).replace('Z', ''))
+                    except ValueError:
+                        pass
+                wht = parse_optional_float(item.get('withholding_tax')) or 0.0
+                db.session.add(IncomeEvent(
+                    event_type=ev_type,
+                    symbol=str(item.get('symbol', '')).strip().upper()[:20],
+                    amount=round(amt, 4),
+                    currency=ccy or 'EUR',
+                    withholding_tax=round(abs(wht), 4),
+                    note=str(item.get('note', '')).strip()[:160],
+                    date=dt,
+                ))
+                counts['income_events'] += 1
+
         db.session.commit()
         return jsonify({'message': 'Backup restaurado com sucesso!', 'imported': counts}), 200
     except Exception as e:
         db.session.rollback()
         return jsonify({'error': f'Erro ao restaurar backup: {e}'}), 500
+
+
+# ── Importação Direta CSV Trading 212 ────────────────────────────────────────
+
+@app.route('/api/import_t212', methods=['POST'])
+@login_required
+def import_t212():
+    files = request.files.getlist('files')
+    if not files or not any(f and f.filename for f in files):
+        return jsonify({'error': 'Seleciona pelo menos um ficheiro CSV da Trading 212.'}), 400
+    if len(files) > 15:
+        return jsonify({'error': 'Máximo de 15 ficheiros CSV por importação.'}), 400
+
+    texts = []
+    total_bytes = 0
+    for f in files:
+        if not f or not f.filename:
+            continue
+        raw = f.read()
+        total_bytes += len(raw)
+        if total_bytes > 15 * 1024 * 1024:
+            return jsonify({'error': 'Tamanho total dos ficheiros excede o limite de 15 MB.'}), 400
+        try:
+            texts.append(raw.decode('utf-8-sig'))
+        except UnicodeDecodeError:
+            texts.append(raw.decode('latin-1', errors='replace'))
+
+    try:
+        parsed = parse_t212_csv_texts(texts, clean_symbol)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+
+    if request.form.get('preview') == '1':
+        return jsonify({'preview': True, 'summary': parsed['summary']}), 200
+
+    try:
+        # Preserva Watchlist e Alertas!
+        Stock.query.delete()
+        Transaction.query.delete()
+        CashFlow.query.delete()
+        IncomeEvent.query.delete()
+
+        for s in parsed['stocks']:
+            db.session.add(Stock(
+                symbol=s['symbol'],
+                quantity=s['quantity'],
+                purchase_price=s['purchase_price'],
+            ))
+
+        for t in parsed['transactions']:
+            dt = datetime.fromisoformat(t['date']) if t.get('date') else datetime.utcnow()
+            db.session.add(Transaction(
+                symbol=t['symbol'],
+                action=t['action'],
+                quantity=t['quantity'],
+                price=t['price'],
+                total=t['total'],
+                date=dt,
+            ))
+
+        for cf in parsed['cashflows']:
+            dt = datetime.fromisoformat(cf['date']) if cf.get('date') else datetime.utcnow()
+            db.session.add(CashFlow(
+                action=cf['action'],
+                amount=cf['amount'],
+                currency=cf['currency'],
+                note=cf['note'],
+                date=dt,
+            ))
+
+        for ie in parsed['income_events']:
+            dt = datetime.fromisoformat(ie['date']) if ie.get('date') else datetime.utcnow()
+            db.session.add(IncomeEvent(
+                event_type=ie['event_type'],
+                symbol=ie['symbol'],
+                amount=ie['amount'],
+                currency=ie['currency'],
+                withholding_tax=ie['withholding_tax'],
+                note=ie['note'],
+                date=dt,
+            ))
+
+        cb = parsed['cash_balance']
+        _set_cash_balance(cb['eur'], cb['usd'])
+
+        db.session.commit()
+        return jsonify({
+            'message': 'Importação Trading 212 concluída com sucesso!',
+            'imported': parsed['summary'],
+        }), 200
+    except Exception as e:
+        db.session.rollback()
+        app.logger.exception("Erro ao importar CSV Trading 212")
+        return jsonify({'error': f'Erro ao importar CSV Trading 212: {e}'}), 500
 
 
 # ── Exportar CSV ─────────────────────────────────────────────────────────────

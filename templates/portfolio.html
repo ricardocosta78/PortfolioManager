@@ -229,6 +229,7 @@
         <button class="btn-secondary" type="button" onclick="refreshPortfolioPrices()">↻ Atualizar Preços</button>
         <a class="btn-secondary" href="{{ url_for('transactions') }}#cashflows" style="text-decoration:none">💶 Depósitos</a>
         <a class="btn-export" href="/export/portfolio">⬇ CSV</a>
+        <button class="btn-secondary" type="button" style="background:#eaf4fb;color:#2471a3" onclick="pmOpenT212Modal()">📊 CSV Trading 212</button>
         <a class="btn-export" style="background:#2980b9" href="/api/backup">💾 Backup JSON</a>
         <button class="btn-secondary" type="button" onclick="pmOpenRestoreModal()">📥 Restaurar</button>
       </div>

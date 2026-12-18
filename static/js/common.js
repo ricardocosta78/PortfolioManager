@@ -138,13 +138,81 @@ async function pmRunRestore() {
     } else {
       const c = data.imported || {};
       fb.className = 'pm-pw-feedback success';
-      fb.textContent = `Restaurado: ${c.stocks || 0} ações, ${c.transactions || 0} transações, ${c.cashflows || 0} depósitos, ${c.watchlist || 0} watchlist, ${c.alerts || 0} alertas.`;
+      fb.textContent = `Restaurado: ${c.stocks || 0} ações, ${c.transactions || 0} transações, ${c.cashflows || 0} depósitos, ${c.income_events || 0} rendimentos, ${c.watchlist || 0} watchlist, ${c.alerts || 0} alertas.`;
       setTimeout(() => window.location.reload(), 1100);
     }
   } catch (err) {
     fb.style.display = 'block';
     fb.className = 'pm-pw-feedback error';
     fb.textContent = 'Ficheiro JSON inválido ou erro de rede.';
+  }
+}
+
+/* ── Modal Importar CSV Trading 212 ──────────────────────────────────────── */
+function pmOpenT212Modal() {
+  const modal = document.getElementById('pmModalT212');
+  if (!modal) return;
+  document.getElementById('pmT212Files').value = '';
+  const fb = document.getElementById('pmT212Feedback');
+  fb.style.display = 'none';
+  fb.textContent = '';
+  modal.style.display = 'flex';
+}
+
+function pmCloseT212Modal() {
+  const modal = document.getElementById('pmModalT212');
+  if (modal) modal.style.display = 'none';
+}
+
+async function pmRunT212Import(previewOnly) {
+  const fileInput = document.getElementById('pmT212Files');
+  const fb = document.getElementById('pmT212Feedback');
+  const btnPrev = document.getElementById('pmBtnT212Preview');
+  const btnImp = document.getElementById('pmBtnT212Import');
+
+  if (!fileInput.files || !fileInput.files.length) {
+    fb.style.display = 'block';
+    fb.className = 'pm-pw-feedback error';
+    fb.textContent = 'Seleciona primeiro pelo menos um ficheiro .csv da Trading 212.';
+    return;
+  }
+
+  if (!previewOnly && !confirm('Substituir posições, transações, depósitos e rendimentos pelos ficheiros CSV da Trading 212? (Watchlist e Alertas são mantidos.)')) {
+    return;
+  }
+
+  const fd = new FormData();
+  for (const file of fileInput.files) fd.append('files', file);
+  if (previewOnly) fd.append('preview', '1');
+
+  if (btnPrev) btnPrev.disabled = true;
+  if (btnImp) btnImp.disabled = true;
+  fb.style.display = 'block';
+  fb.className = 'pm-pw-feedback';
+  fb.textContent = previewOnly ? 'A analisar CSV(s)...' : 'A importar CSV(s)...';
+
+  try {
+    const res = await apiFetch('/api/import_t212', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      fb.className = 'pm-pw-feedback error';
+      fb.textContent = data.error || 'Erro ao importar CSV da Trading 212.';
+      return;
+    }
+    const s = (previewOnly ? data.summary : data.imported) || {};
+    const cb = s.cash_balance || { eur: 0, usd: 0 };
+    fb.className = 'pm-pw-feedback success';
+    const prefix = previewOnly ? 'Pré-visualização' : 'Importado';
+    fb.textContent = `${prefix}: ${s.stocks_count || 0} ações ($${Number(s.total_invested_usd || 0).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}), ${s.transactions_count || 0} transações, ${s.cashflows_count || 0} depósitos/levantamentos (€${Number(s.net_deposited_eur || 0).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}), ${s.income_events_count || 0} rendimentos/mais-valias · Caixa: €${Number(cb.eur || 0).toFixed(2)} + $${Number(cb.usd || 0).toFixed(2)}.`;
+    if (!previewOnly) {
+      setTimeout(() => window.location.reload(), 1300);
+    }
+  } catch (err) {
+    fb.className = 'pm-pw-feedback error';
+    fb.textContent = err.message || 'Erro de rede ao importar CSV.';
+  } finally {
+    if (btnPrev) btnPrev.disabled = false;
+    if (btnImp) btnImp.disabled = false;
   }
 }
 
@@ -170,6 +238,12 @@ document.addEventListener('DOMContentLoaded', () => {
   if (restoreModal) {
     restoreModal.addEventListener('click', e => {
       if (e.target === restoreModal) pmCloseRestoreModal();
+    });
+  }
+  const t212Modal = document.getElementById('pmModalT212');
+  if (t212Modal) {
+    t212Modal.addEventListener('click', e => {
+      if (e.target === t212Modal) pmCloseT212Modal();
     });
   }
 
