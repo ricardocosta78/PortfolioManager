@@ -120,21 +120,21 @@
       .chart-wrap { position: relative; height: 290px; }
       .chart-wrap.tall { height: 320px; }
 
-      .data-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 480px; }
+      .data-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 480px; }
       .data-table.compact { min-width: 280px; }
       .data-table th {
         text-align: left;
-        padding: 9px 10px;
+        padding: 8px 7px;
         background: #f4f6f9;
         color: #555;
-        font-size: 11px;
+        font-size: 10.5px;
         font-weight: 700;
         text-transform: uppercase;
         white-space: nowrap;
       }
       .data-table th.num, .data-table td.num { text-align: right; }
       .data-table td {
-        padding: 9px 10px;
+        padding: 8px 7px;
         border-bottom: 1px solid #f0f0f0;
         white-space: nowrap;
       }
@@ -229,8 +229,8 @@
       <div class="panel">
         <h3 id="irsAnnualTitle">Resumo Anual (Valores Estimados em EUR)</h3>
         <div class="table-scroll" id="irsAnnualTable"><div class="status-box">A carregar resumo anual...</div></div>
-        <div class="disclaimer">
-          Nota fiscal: os valores em USD são convertidos à taxa EUR/USD atual apenas para visão consolidada. Para declaração oficial do Anexo J (IRS), utiliza o câmbio oficial do Banco de Portugal à data de cada pagamento/venda e o CSV exportado acima.
+        <div class="disclaimer" id="irsDisclaimer">
+          Nota fiscal: os valores em USD são convertidos pelo câmbio histórico diário EUR/USD (Yahoo Finance) à data de cada pagamento/venda. Para declaração oficial do Anexo J (IRS), confirma com o câmbio oficial do Banco de Portugal e usa o CSV exportado acima (já inclui <code>EURUSD_Historico</code> e <code>Valor_EUR_Est</code>).
         </div>
       </div>
 
@@ -255,7 +255,7 @@
       <!-- ── Secção 2: Benchmark vs S&P 500 ─────────────────────────────────── -->
       <div class="section-title">
         <h2>📈 Benchmark vs S&amp;P 500 (^GSPC)</h2>
-        <span class="section-note">Simulação com os mesmos depósitos e datas</span>
+        <span class="section-note" id="bmSnapNote">Simulação com os mesmos depósitos e datas</span>
       </div>
 
       <div class="cards">
@@ -367,8 +367,9 @@
           yrs.map(y => `<option value="${y}">${y}</option>`).join('');
         sel.value = curVal;
 
+        const fxTag = data.fx_mode === 'historical' ? 'Câmbio histórico' : `EUR/USD ${(data.eurusd_rate || 0).toFixed(4)}`;
         document.getElementById('irsRateNote').textContent =
-          `EUR/USD ${(data.eurusd_rate || 0).toFixed(4)} · Moeda: ${ccy} · ${curVal ? 'Ano ' + curVal : 'Todos os anos'}`;
+          `${fxTag} · Moeda: ${ccy} · ${curVal ? 'Ano ' + curVal : 'Todos os anos'}`;
         document.getElementById('irsAnnualTitle').textContent = `Resumo Anual (Valores Estimados em ${ccy})`;
 
         const t = data.totals || {};
@@ -444,12 +445,12 @@
             <tr>
               <th>Ano</th>
               <th class="num">Dividendos</th>
-              <th class="num">Ret. Fonte (USD)</th>
-              <th class="num">Juros &amp; Lending</th>
-              <th class="num">Taxas ADR</th>
+              <th class="num">Ret. Fonte</th>
+              <th class="num">Juros/Lend.</th>
+              <th class="num">ADR</th>
               <th class="num">Ganhos</th>
               <th class="num">Perdas</th>
-              <th class="num">Líquido Vendas</th>
+              <th class="num">Líq. Vendas</th>
               <th class="num">Total ${cSym}</th>
             </tr>
           </thead>
@@ -557,6 +558,10 @@
         document.getElementById('bmDeposited').textContent = fmtEur(d.net_deposited_eur);
         document.getElementById('bmDepSub').textContent = `Base de cálculo em ${ccy}`;
         document.getElementById('bmChartTitle').textContent = `Evolução: Capital Depositado vs S&P 500 Clone (${cSym})`;
+        const snapCount = Array.isArray(d.snapshots) ? d.snapshots.length : 0;
+        document.getElementById('bmSnapNote').textContent = snapCount > 0
+          ? `Simulação S&P 500 · ${snapCount} snapshot${snapCount !== 1 ? 's' : ''} diário${snapCount !== 1 ? 's' : ''} da tua conta`
+          : 'Simulação com os mesmos depósitos e datas';
 
         const msgEl = document.getElementById('bmChartMessage');
         const contEl = document.getElementById('bmChartContainer');
@@ -571,8 +576,11 @@
 
         if (benchmarkChart) { benchmarkChart.destroy(); benchmarkChart = null; }
         const n = d.dates.length;
-        const yourPointSeries = new Array(n).fill(null);
-        yourPointSeries[n - 1] = pmConvertMoney(d.your_value_eur, 'EUR');
+        const rawYourSeries = Array.isArray(d.your_account_series) && d.your_account_series.length === n
+          ? d.your_account_series
+          : (() => { const arr = new Array(n).fill(null); arr[n - 1] = d.your_value_eur; return arr; })();
+        const yourPointSeries = rawYourSeries.map(v => (v !== null && v !== undefined) ? pmConvertMoney(v, 'EUR') : null);
+        const nonNullCount = yourPointSeries.filter(v => v !== null).length;
 
         const ctx = document.getElementById('benchmarkChart').getContext('2d');
         benchmarkChart = new Chart(ctx, {
@@ -602,13 +610,15 @@
                 fill: true,
               },
               {
-                label: `A Tua Conta Hoje (${cSym})`,
+                label: nonNullCount > 1 ? `A Tua Conta (${cSym})` : `A Tua Conta Hoje (${cSym})`,
                 data: yourPointSeries,
                 borderColor: '#27ae60',
                 backgroundColor: '#27ae60',
-                pointRadius: 7,
-                pointHoverRadius: 9,
-                showLine: false,
+                borderWidth: 2.5,
+                pointRadius: nonNullCount > 1 ? 4 : 7,
+                pointHoverRadius: 8,
+                showLine: nonNullCount > 1,
+                spanGaps: true,
               }
             ]
           },

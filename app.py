@@ -1,14 +1,20 @@
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from urllib.parse import urlsplit
+import bisect
 import csv
+import hmac
 import io
 import json
 import math
 import os
 import re
+import smtplib
 import time
+
+import requests as http_requests
 
 from flask import Flask, Response, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
@@ -28,11 +34,25 @@ from calculos import calculate_stock_metrics
 from t212_importer import parse_t212_csv_texts
 from valuation import calculate_stock_valuation
 
+def _utcnow():
+    """UTC naive datetime compatível com Python 3.13 (sem DeprecationWarning) e colunas existentes."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 app = Flask(__name__)
-app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-key-change-in-production')
+_IS_RENDER = bool(os.environ.get('RENDER') or os.environ.get('RENDER_SERVICE_ID'))
+_IS_PROD = _IS_RENDER or os.environ.get('FLASK_ENV', '').strip().lower() == 'production'
+
+_DEFAULT_SECRET = 'dev-key-change-in-production'
+_DEFAULT_ADMIN_PASS = 'portfolio2026'
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', '').strip() or _DEFAULT_SECRET
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['SESSION_COOKIE_SECURE'] = _IS_PROD
 app.config['REMEMBER_COOKIE_DURATION'] = timedelta(days=30)
+app.config['REMEMBER_COOKIE_HTTPONLY'] = True
+app.config['REMEMBER_COOKIE_SAMESITE'] = 'Lax'
+app.config['REMEMBER_COOKIE_SECURE'] = _IS_PROD
 
 # Flask-Login
 login_manager = LoginManager(app)
@@ -41,13 +61,34 @@ login_manager.login_message = 'Faz login para aceder à app.'
 login_manager.login_message_category = 'info'
 
 # Configuração da base de dados
-# Render usa "postgres://" mas SQLAlchemy requer "postgresql://"
-DATABASE_URL = os.environ.get('DATABASE_URL', 'sqlite:///portfolio.db')
-if DATABASE_URL.startswith('postgres://'):
-    DATABASE_URL = DATABASE_URL.replace('postgres://', 'postgresql://', 1)
+# Render/Heroku podem fornecer "postgres://" mas SQLAlchemy requer "postgresql://"
+_raw_db_url = os.environ.get('DATABASE_URL', '').strip()
+if not _raw_db_url:
+    _raw_db_url = 'sqlite:///portfolio.db'
+elif _raw_db_url.startswith('postgres://'):
+    _raw_db_url = _raw_db_url.replace('postgres://', 'postgresql://', 1)
+
+DATABASE_URL = _raw_db_url
+_DB_BACKEND = 'postgresql' if DATABASE_URL.startswith('postgresql://') else 'sqlite'
+_PERSISTENT_DB = _DB_BACKEND != 'sqlite'
+_EPHEMERAL_DB_WARNING = _IS_RENDER and not _PERSISTENT_DB
+
 app.config['SQLALCHEMY_DATABASE_URI'] = DATABASE_URL
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+if _DB_BACKEND == 'postgresql':
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+        'pool_pre_ping': True,
+        'pool_recycle': 300,
+    }
 db = SQLAlchemy(app)
+
+if _IS_PROD:
+    if app.config['SECRET_KEY'] == _DEFAULT_SECRET:
+        app.logger.warning("SECRET_KEY não configurada em produção — define uma chave aleatória forte no Render.")
+    if not os.environ.get('ADMIN_PASS', '').strip() or os.environ.get('ADMIN_PASS', '').strip() == _DEFAULT_ADMIN_PASS:
+        app.logger.warning("ADMIN_PASS está ausente ou usa o valor padrão em produção — altera a password nas Env Vars.")
+    if _EPHEMERAL_DB_WARNING:
+        app.logger.warning("DATABASE_URL está a usar SQLite efémero no Render; os dados serão apagados em redeploys!")
 
 # ── Modelos ──────────────────────────────────────────────────────────────────
 
@@ -77,7 +118,7 @@ class PriceAlert(db.Model):
     target_price = db.Column(db.Float, nullable=False)
     direction = db.Column(db.String(5), nullable=False)  # 'above' or 'below'
     active = db.Column(db.Boolean, default=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, nullable=False, default=_utcnow)
     triggered_at = db.Column(db.DateTime, nullable=True)
 
 
@@ -88,14 +129,14 @@ class Transaction(db.Model):
     quantity = db.Column(db.Float, nullable=False)
     price = db.Column(db.Float, nullable=False)
     total = db.Column(db.Float, nullable=False)
-    date = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    date = db.Column(db.DateTime, nullable=False, default=_utcnow)
 
 
 class Watchlist(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     symbol = db.Column(db.String(15), nullable=False, unique=True)
     note = db.Column(db.String(120), nullable=True)
-    added_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    added_at = db.Column(db.DateTime, nullable=False, default=_utcnow)
 
 
 class CashFlow(db.Model):
@@ -104,7 +145,7 @@ class CashFlow(db.Model):
     amount = db.Column(db.Float, nullable=False)
     currency = db.Column(db.String(5), nullable=False, default='EUR')  # 'EUR' ou 'USD'
     note = db.Column(db.String(160), nullable=True)
-    date = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    date = db.Column(db.DateTime, nullable=False, default=_utcnow)
 
 
 class AccountState(db.Model):
@@ -120,14 +161,40 @@ class IncomeEvent(db.Model):
     currency = db.Column(db.String(5), nullable=False, default='EUR')
     withholding_tax = db.Column(db.Float, nullable=True, default=0.0)
     note = db.Column(db.String(160), nullable=True)
-    date = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    date = db.Column(db.DateTime, nullable=False, default=_utcnow)
 
 
 class SymbolMeta(db.Model):
     symbol = db.Column(db.String(20), primary_key=True)
     sector = db.Column(db.String(80), nullable=True)
     industry = db.Column(db.String(120), nullable=True)
-    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=_utcnow)
+
+
+class DailySnapshot(db.Model):
+    date = db.Column(db.Date, primary_key=True)
+    portfolio_value_usd = db.Column(db.Float, nullable=False)
+    free_cash_eur = db.Column(db.Float, nullable=False, default=0.0)
+    free_cash_usd = db.Column(db.Float, nullable=False, default=0.0)
+    total_account_value_eur = db.Column(db.Float, nullable=False)
+    net_deposited_eur = db.Column(db.Float, nullable=False, default=0.0)
+    xirr_pct = db.Column(db.Float, nullable=True)
+    eurusd_rate = db.Column(db.Float, nullable=False, default=1.08)
+    updated_at = db.Column(db.DateTime, nullable=False, default=_utcnow)
+
+
+class PriceCache(db.Model):
+    symbol = db.Column(db.String(20), primary_key=True)
+    price = db.Column(db.Float, nullable=False)
+    updated_at = db.Column(db.DateTime, nullable=False, default=_utcnow)
+
+
+@app.context_processor
+def inject_app_status():
+    return {
+        'pm_ephemeral_db': _EPHEMERAL_DB_WARNING,
+        'pm_db_backend': _DB_BACKEND,
+    }
 
 
 @login_manager.user_loader
@@ -152,11 +219,11 @@ def unauthorized():
     return redirect(url_for('login', next=next_url))
 
 
-# Criação de todas as tabelas e utilizador inicial (incluindo Watchlist!)
+# Criação de todas as tabelas e utilizador inicial
 with app.app_context():
     db.create_all()
     default_user = os.environ.get('ADMIN_USER', 'admin').strip() or 'admin'
-    default_pass = os.environ.get('ADMIN_PASS', 'portfolio2026')
+    default_pass = os.environ.get('ADMIN_PASS', '').strip() or _DEFAULT_ADMIN_PASS
     if not User.query.filter_by(username=default_user).first():
         u = User(username=default_user)
         u.set_password(default_pass)
@@ -166,6 +233,9 @@ with app.app_context():
             app.logger.info("Utilizador inicial criado: %s", default_user)
         except Exception:
             db.session.rollback()
+    db.session.remove()
+    if _DB_BACKEND == 'sqlite':
+        db.engine.dispose()
 
 # ── Helpers de validação e cache TTL ─────────────────────────────────────────
 
@@ -215,19 +285,183 @@ def is_safe_next_url(target):
     return not parts.scheme and not parts.netloc and target.startswith('/') and not target.startswith('//')
 
 
+_SHARED_PRICE_TTL = 90  # segundos (partilhado entre workers via tabela PriceCache)
+
+
 def _fetch_latest_price(symbol):
-    """Obtém o último preço de fecho via camada resiliente (cache 60s, sem crumb)."""
-    return fetch_latest_price(symbol)
+    """Obtém o último preço de fecho com cache em memória (60s) e partilhado em BD (90s)."""
+    sym = (symbol or '').strip().upper()
+    if not sym:
+        return None
+    now_ts = time.time()
+    mem = _PRICE_CACHE.get(('p', sym))
+    if mem and (now_ts - mem[1]) < _PRICE_TTL:
+        return mem[0]
+    try:
+        row = db.session.get(PriceCache, sym)
+        if row and row.updated_at and (_utcnow() - row.updated_at).total_seconds() < _SHARED_PRICE_TTL:
+            _PRICE_CACHE[('p', sym)] = (float(row.price), now_ts)
+            return float(row.price)
+    except Exception:
+        pass
+    price = fetch_latest_price(sym)
+    if price is not None:
+        val = float(price)
+        _PRICE_CACHE[('p', sym)] = (val, now_ts)
+        try:
+            row = db.session.get(PriceCache, sym)
+            if row:
+                row.price = val
+                row.updated_at = _utcnow()
+            else:
+                db.session.add(PriceCache(symbol=sym, price=val, updated_at=_utcnow()))
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+        return val
+    return None
 
 
 def _fetch_prices_parallel(symbols):
-    unique = list(dict.fromkeys(symbols))
+    unique = list(dict.fromkeys((s or '').strip().upper() for s in symbols if s))
     if not unique:
         return {}
-    workers = min(3, len(unique))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(_fetch_latest_price, unique))
-    return dict(zip(unique, results))
+
+    now_ts = time.time()
+    cutoff = _utcnow() - timedelta(seconds=_SHARED_PRICE_TTL)
+    prices = {}
+    missing = []
+
+    for sym in unique:
+        mem = _PRICE_CACHE.get(('p', sym))
+        if mem and (now_ts - mem[1]) < _PRICE_TTL:
+            prices[sym] = mem[0]
+        else:
+            missing.append(sym)
+
+    if missing:
+        try:
+            cached_rows = PriceCache.query.filter(PriceCache.symbol.in_(missing)).all()
+            still_missing = []
+            found_map = {}
+            for r in cached_rows:
+                if r.updated_at and r.updated_at >= cutoff:
+                    val = float(r.price)
+                    found_map[r.symbol] = val
+                    _PRICE_CACHE[('p', r.symbol)] = (val, now_ts)
+            for sym in missing:
+                if sym in found_map:
+                    prices[sym] = found_map[sym]
+                else:
+                    still_missing.append(sym)
+            missing = still_missing
+        except Exception:
+            db.session.rollback()
+
+    if missing:
+        workers = min(3, len(missing))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            fetched = list(pool.map(fetch_latest_price, missing))
+        now_dt = _utcnow()
+        to_upsert = []
+        for sym, p in zip(missing, fetched):
+            if p is not None:
+                val = float(p)
+                prices[sym] = val
+                _PRICE_CACHE[('p', sym)] = (val, now_ts)
+                to_upsert.append((sym, val))
+            else:
+                prices[sym] = None
+        if to_upsert:
+            try:
+                existing = {
+                    r.symbol: r
+                    for r in PriceCache.query.filter(PriceCache.symbol.in_([s for s, _ in to_upsert])).all()
+                }
+                for sym, val in to_upsert:
+                    row = existing.get(sym)
+                    if row:
+                        row.price = val
+                        row.updated_at = now_dt
+                    else:
+                        db.session.add(PriceCache(symbol=sym, price=val, updated_at=now_dt))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+
+    return {s: prices.get(s) for s in unique}
+
+
+def _record_daily_snapshot(current_portfolio_value_usd, xirr_summary):
+    """Guarda/atualiza 1 snapshot diário do valor real da conta para o gráfico histórico."""
+    if not isinstance(xirr_summary, dict):
+        return
+    total_eur = float(xirr_summary.get('total_account_value_eur') or 0.0)
+    net_dep = float(xirr_summary.get('net_deposited') or 0.0)
+    if total_eur <= 0 and net_dep <= 0:
+        return
+    today = _utcnow().date()
+    try:
+        row = db.session.get(DailySnapshot, today)
+        if row:
+            row.portfolio_value_usd = round(float(current_portfolio_value_usd or 0.0), 2)
+            row.free_cash_eur = round(float(xirr_summary.get('free_cash_eur') or 0.0), 2)
+            row.free_cash_usd = round(float(xirr_summary.get('free_cash_usd') or 0.0), 2)
+            row.total_account_value_eur = round(total_eur, 2)
+            row.net_deposited_eur = round(net_dep, 2)
+            row.xirr_pct = xirr_summary.get('xirr_pct')
+            row.eurusd_rate = round(float(xirr_summary.get('eurusd_rate') or 1.08), 4)
+            row.updated_at = _utcnow()
+        else:
+            db.session.add(DailySnapshot(
+                date=today,
+                portfolio_value_usd=round(float(current_portfolio_value_usd or 0.0), 2),
+                free_cash_eur=round(float(xirr_summary.get('free_cash_eur') or 0.0), 2),
+                free_cash_usd=round(float(xirr_summary.get('free_cash_usd') or 0.0), 2),
+                total_account_value_eur=round(total_eur, 2),
+                net_deposited_eur=round(net_dep, 2),
+                xirr_pct=xirr_summary.get('xirr_pct'),
+                eurusd_rate=round(float(xirr_summary.get('eurusd_rate') or 1.08), 4),
+                updated_at=_utcnow(),
+            ))
+        db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        app.logger.debug("Falha ao gravar DailySnapshot: %s", exc)
+
+
+def _get_historical_eurusd_lookup(fallback_rate):
+    """Devolve (lookup_fn(dt_or_date)->float, fx_mode) com câmbio histórico diário EURUSD=X."""
+    fb = float(fallback_rate) if (fallback_rate and float(fallback_rate) > 0.2) else 1.08
+    try:
+        hist, _ = fetch_history_df('EURUSD=X', period='5y', interval='1d')
+        if hist is not None and not hist.empty and 'Close' in hist.columns:
+            closes = hist['Close'].dropna()
+            if not closes.empty:
+                pts = []
+                for idx, val in closes.items():
+                    r = float(val)
+                    if r > 0.2 and not math.isnan(r):
+                        d_obj = idx.date() if hasattr(idx, 'date') else datetime.fromisoformat(str(idx)[:10]).date()
+                        pts.append((d_obj, r))
+                if pts:
+                    pts.sort(key=lambda x: x[0])
+                    fx_dates = [p[0] for p in pts]
+                    fx_rates = [p[1] for p in pts]
+
+                    def lookup(dt_or_date):
+                        if dt_or_date is None:
+                            return fb
+                        d = dt_or_date.date() if hasattr(dt_or_date, 'date') else dt_or_date
+                        pos = bisect.bisect_right(fx_dates, d) - 1
+                        if pos >= 0:
+                            return fx_rates[pos]
+                        return fx_rates[0]
+
+                    return lookup, 'historical'
+    except Exception as exc:
+        app.logger.debug("Fallback para EUR/USD atual (histórico indisponível): %s", exc)
+    return (lambda _dt: fb), 'current'
 
 
 def _get_cash_balance():
@@ -328,7 +562,7 @@ def _compute_xirr_summary(current_portfolio_value_usd):
         portfolio_value_eur = cur_usd / eurusd
         free_cash_total_eur = cash_bal['eur'] + (cash_bal['usd'] / eurusd)
         total_account_value_eur = portfolio_value_eur + free_cash_total_eur
-        flows.append((datetime.utcnow(), total_account_value_eur))
+        flows.append((_utcnow(), total_account_value_eur))
 
         xirr_pct = calculate_xirr(flows)
         net_deposited = total_dep - total_wd
@@ -362,7 +596,7 @@ def _compute_xirr_summary(current_portfolio_value_usd):
         elif t.action == 'venda':
             flows.append((t.date, float(t.total)))
     if flows:
-        flows.append((datetime.utcnow(), cur_usd))
+        flows.append((_utcnow(), cur_usd))
     return {
         'source': 'transactions',
         'currency': 'USD',
@@ -386,7 +620,12 @@ def _compute_xirr_summary(current_portfolio_value_usd):
 
 @app.route('/health', methods=['GET'])
 def health():
-    return jsonify({'status': 'ok', 'app': 'PortfolioManager'}), 200
+    return jsonify({
+        'status': 'ok',
+        'app': 'PortfolioManager',
+        'db_backend': _DB_BACKEND,
+        'persistent_db': _PERSISTENT_DB,
+    }), 200
 
 
 # ── Autenticação ─────────────────────────────────────────────────────────────
@@ -750,13 +989,16 @@ def portfolio_summary():
     profit_loss_pct = (profit_loss / total_invested * 100) if total_invested > 0 else 0.0
     stock_list.sort(key=lambda x: x['profit_loss_pct'] if x['profit_loss_pct'] is not None else -999999, reverse=True)
 
+    xs = _compute_xirr_summary(current_value)
+    _record_daily_snapshot(current_value, xs)
+
     return jsonify({
         'total_invested': round(total_invested, 2),
         'current_value': round(current_value, 2),
         'profit_loss': round(profit_loss, 2),
         'profit_loss_pct': round(profit_loss_pct, 2),
         'stocks': stock_list,
-        'xirr_summary': _compute_xirr_summary(current_value),
+        'xirr_summary': xs,
     })
 
 
@@ -826,7 +1068,7 @@ def add_cashflow():
     if action not in ('deposito', 'levantamento') or amount is None or currency not in ('EUR', 'USD'):
         return jsonify({'error': 'Dados inválidos (tipo deposito/levantamento, valor > 0 e moeda EUR/USD).'}), 400
 
-    cf_date = datetime.utcnow()
+    cf_date = _utcnow()
     if data.get('date'):
         try:
             cf_date = datetime.fromisoformat(str(data['date']).replace('Z', ''))
@@ -889,7 +1131,7 @@ def add_transaction():
     if not symbol or action not in ('compra', 'venda') or quantity is None or price is None:
         return jsonify({'error': 'Dados de transação inválidos.'}), 400
 
-    tx_date = datetime.utcnow()
+    tx_date = _utcnow()
     if data.get('date'):
         try:
             tx_date = datetime.fromisoformat(str(data['date']))
@@ -1220,11 +1462,17 @@ def _finalize_irs_bucket(b):
 @login_required
 def analytics_irs():
     raw_year = (request.args.get('year') or '').strip()
+    fx_req = (request.args.get('fx') or 'historical').strip().lower()
     selected_year = None
     if raw_year.isdigit() and len(raw_year) == 4:
         selected_year = int(raw_year)
 
     eurusd = _get_eurusd_rate()
+    if fx_req == 'current':
+        fx_lookup, fx_mode = (lambda _dt: eurusd), 'current'
+    else:
+        fx_lookup, fx_mode = _get_historical_eurusd_lookup(eurusd)
+
     all_events = IncomeEvent.query.order_by(IncomeEvent.date.asc()).all()
     available_years = sorted({e.date.year for e in all_events if e.date}, reverse=True)
 
@@ -1243,7 +1491,8 @@ def analytics_irs():
 
         ccy = (ev.currency or 'EUR').upper()
         amt = float(ev.amount or 0.0)
-        amt_eur = amt if ccy == 'EUR' else (amt / eurusd)
+        ev_fx = fx_lookup(ev.date)
+        amt_eur = amt if ccy == 'EUR' else (amt / ev_fx)
         ym = ev.date.strftime('%Y-%m')
 
         ev_type = (ev.event_type or '').lower()
@@ -1308,6 +1557,7 @@ def analytics_irs():
         'available_years': available_years,
         'selected_year': selected_year,
         'eurusd_rate': round(eurusd, 4),
+        'fx_mode': fx_mode,
     })
 
 
@@ -1330,7 +1580,15 @@ def analytics_benchmark():
         current_value_usd += (data['quantity'] * p) if p is not None else data['total_cost']
 
     xs = _compute_xirr_summary(current_value_usd)
+    _record_daily_snapshot(current_value_usd, xs)
     eurusd = float(xs.get('eurusd_rate') or 1.08)
+    snaps = DailySnapshot.query.order_by(DailySnapshot.date.asc()).all()
+    snap_list = [{
+        'date': s.date.isoformat(),
+        'total_account_value_eur': round(float(s.total_account_value_eur), 2),
+        'net_deposited_eur': round(float(s.net_deposited_eur), 2),
+        'xirr_pct': s.xirr_pct,
+    } for s in snaps]
 
     if not cfs:
         return jsonify({
@@ -1347,6 +1605,8 @@ def analytics_benchmark():
             'dates': [],
             'net_deposited_series': [],
             'sp500_clone_series': [],
+            'your_account_series': [],
+            'snapshots': snap_list,
             'eurusd_rate': round(eurusd, 4),
         })
 
@@ -1386,8 +1646,6 @@ def analytics_benchmark():
     sp_dates = [p[0] for p in sp_points]
     sp_closes = [p[1] for p in sp_points]
 
-    import bisect
-
     def sp_price_on_or_before(target_date):
         pos = bisect.bisect_right(sp_dates, target_date) - 1
         if pos >= 0:
@@ -1417,7 +1675,7 @@ def analytics_benchmark():
 
     latest_sp_price = sp_closes[-1]
     sp500_terminal_eur = max(0.0, units * latest_sp_price)
-    now_dt = datetime.utcnow()
+    now_dt = _utcnow()
     sp500_xirr_pct = calculate_xirr(sp_flows + [(now_dt, sp500_terminal_eur)])
 
     # Série mensal do primeiro depósito até ao mês atual
@@ -1462,6 +1720,13 @@ def analytics_benchmark():
     alpha_pp = round(your_xirr - sp500_xirr_pct, 2) if (your_xirr is not None and sp500_xirr_pct is not None) else None
     diff_eur = round(your_val - sp500_terminal_eur, 2)
 
+    snap_by_month = {}
+    for s in snap_list:
+        snap_by_month[s['date'][:7]] = s['total_account_value_eur']
+    your_account_series = [snap_by_month.get(ym) for ym in dates_out]
+    if your_account_series:
+        your_account_series[-1] = round(your_val, 2)
+
     return jsonify({
         'has_cashflows': True,
         'has_benchmark': True,
@@ -1475,6 +1740,8 @@ def analytics_benchmark():
         'dates': dates_out,
         'net_deposited_series': net_dep_series,
         'sp500_clone_series': sp_clone_series,
+        'your_account_series': your_account_series,
+        'snapshots': snap_list,
         'eurusd_rate': round(eurusd, 4),
     })
 
@@ -1514,7 +1781,7 @@ def analytics_sectors():
     symbols = list(grouped.keys())
     prices = _fetch_prices_parallel(symbols)
 
-    cutoff = datetime.utcnow() - timedelta(days=30)
+    cutoff = _utcnow() - timedelta(days=30)
     existing_rows = {m.symbol: m for m in SymbolMeta.query.filter(SymbolMeta.symbol.in_(symbols)).all()}
     stale_or_missing = [
         sym for sym in symbols
@@ -1526,7 +1793,7 @@ def analytics_sectors():
         workers = min(4, len(stale_or_missing))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             lookups = list(pool.map(_lookup_symbol_sector, stale_or_missing))
-        now_dt = datetime.utcnow()
+        now_dt = _utcnow()
         for sym, sec, ind in lookups:
             fetched_count += 1
             row = existing_rows.get(sym)
@@ -1646,16 +1913,92 @@ def delete_alert(alert_id):
         return jsonify({'error': str(e)}), 500
 
 
-@app.route('/api/alerts/check', methods=['GET'])
-@login_required
-def check_alerts():
-    """Verifica alertas ativos contra preços atuais e marca os disparados."""
+def _get_alert_channels():
+    tg_token = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
+    tg_chat = os.environ.get('TELEGRAM_CHAT_ID', '').strip()
+    webhook_url = os.environ.get('ALERT_WEBHOOK_URL', '').strip()
+    smtp_host = os.environ.get('SMTP_HOST', '').strip()
+    smtp_user = os.environ.get('SMTP_USER', '').strip()
+    smtp_pass = os.environ.get('SMTP_PASS', '').strip()
+    email_to = os.environ.get('ALERT_EMAIL_TO', '').strip()
+    cron_token = os.environ.get('ALERT_CRON_TOKEN', '').strip()
+    return {
+        'telegram': bool(tg_token and tg_chat),
+        'webhook': bool(webhook_url),
+        'email': bool(smtp_host and smtp_user and smtp_pass and email_to),
+        'cron_enabled': bool(cron_token),
+    }
+
+
+def _notify_triggered_alerts(triggered):
+    """Envia alertas disparados para canais configurados via variáveis de ambiente."""
+    if not triggered:
+        return []
+    lines = [
+        f"• {a['symbol']}: ${a['current_price']:.2f} "
+        f"({'subiu acima de' if a['direction'] == 'above' else 'desceu abaixo de'} ${a['target_price']:.2f})"
+        for a in triggered
+    ]
+    text_msg = "🔔 PortfolioManager — Alertas Disparados:\n" + "\n".join(lines)
+    sent = []
+
+    tg_token = os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
+    tg_chat = os.environ.get('TELEGRAM_CHAT_ID', '').strip()
+    if tg_token and tg_chat:
+        try:
+            r = http_requests.post(
+                f"https://api.telegram.org/bot{tg_token}/sendMessage",
+                json={'chat_id': tg_chat, 'text': text_msg},
+                timeout=8,
+            )
+            sent.append({'channel': 'telegram', 'ok': r.ok, 'status': r.status_code})
+        except Exception as exc:
+            app.logger.warning("Falha ao enviar alerta Telegram: %s", exc)
+            sent.append({'channel': 'telegram', 'ok': False})
+
+    webhook_url = os.environ.get('ALERT_WEBHOOK_URL', '').strip()
+    if webhook_url:
+        try:
+            r = http_requests.post(
+                webhook_url,
+                json={'text': text_msg, 'content': text_msg, 'alerts': triggered},
+                timeout=8,
+            )
+            sent.append({'channel': 'webhook', 'ok': r.ok, 'status': r.status_code})
+        except Exception as exc:
+            app.logger.warning("Falha ao enviar alerta Webhook: %s", exc)
+            sent.append({'channel': 'webhook', 'ok': False})
+
+    smtp_host = os.environ.get('SMTP_HOST', '').strip()
+    smtp_user = os.environ.get('SMTP_USER', '').strip()
+    smtp_pass = os.environ.get('SMTP_PASS', '').strip()
+    email_to = os.environ.get('ALERT_EMAIL_TO', '').strip()
+    if smtp_host and smtp_user and smtp_pass and email_to:
+        try:
+            smtp_port = int(os.environ.get('SMTP_PORT', '587'))
+            msg = EmailMessage()
+            msg['Subject'] = f"PortfolioManager: {len(triggered)} alerta(s) de preço disparado(s)"
+            msg['From'] = os.environ.get('SMTP_FROM', smtp_user).strip() or smtp_user
+            msg['To'] = email_to
+            msg.set_content(text_msg)
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as srv:
+                srv.starttls()
+                srv.login(smtp_user, smtp_pass)
+                srv.send_message(msg)
+            sent.append({'channel': 'email', 'ok': True})
+        except Exception as exc:
+            app.logger.warning("Falha ao enviar alerta Email: %s", exc)
+            sent.append({'channel': 'email', 'ok': False})
+
+    return sent
+
+
+def _evaluate_active_alerts():
     active_alerts = PriceAlert.query.filter_by(active=True).all()
     if not active_alerts:
-        return jsonify([])
+        return []
 
     prices = _fetch_prices_parallel([a.symbol for a in active_alerts])
-
     triggered = []
     for a in active_alerts:
         price = prices.get(a.symbol)
@@ -1667,7 +2010,7 @@ def check_alerts():
         )
         if hit:
             a.active = False
-            a.triggered_at = datetime.utcnow()
+            a.triggered_at = _utcnow()
             triggered.append({
                 'id': a.id,
                 'symbol': a.symbol,
@@ -1681,8 +2024,34 @@ def check_alerts():
             db.session.commit()
         except Exception:
             db.session.rollback()
+            return []
+        _notify_triggered_alerts(triggered)
 
-    return jsonify(triggered)
+    return triggered
+
+
+@app.route('/api/alerts/channels', methods=['GET'])
+@login_required
+def alert_channels():
+    return jsonify(_get_alert_channels())
+
+
+@app.route('/api/alerts/check', methods=['GET'])
+@login_required
+def check_alerts():
+    """Verifica alertas ativos contra preços atuais e marca os disparados."""
+    return jsonify(_evaluate_active_alerts())
+
+
+@app.route('/api/alerts/check_cron', methods=['POST', 'GET'])
+def check_alerts_cron():
+    """Endpoint opcional protegido por ALERT_CRON_TOKEN para verificação periódica externa."""
+    expected = os.environ.get('ALERT_CRON_TOKEN', '').strip()
+    provided = (request.headers.get('X-Cron-Token') or request.args.get('token') or '').strip()
+    if not expected or not provided or not hmac.compare_digest(provided, expected):
+        return jsonify({'error': 'Token inválido ou ALERT_CRON_TOKEN não configurado.'}), 403
+    triggered = _evaluate_active_alerts()
+    return jsonify({'checked': True, 'triggered_count': len(triggered), 'triggered': triggered}), 200
 
 
 # ── Backup & Restauro JSON Completo ──────────────────────────────────────────
@@ -1691,9 +2060,9 @@ def check_alerts():
 @login_required
 def export_backup():
     payload = {
-        'version': 1,
+        'version': 2,
         'app': 'PortfolioManager',
-        'exported_at': datetime.utcnow().isoformat() + 'Z',
+        'exported_at': _utcnow().isoformat() + 'Z',
         'stocks': [{
             'symbol': s.symbol,
             'quantity': s.quantity,
@@ -1737,8 +2106,18 @@ def export_backup():
             'note': ie.note or '',
             'date': ie.date.isoformat(),
         } for ie in IncomeEvent.query.order_by(IncomeEvent.date.asc()).all()],
+        'daily_snapshots': [{
+            'date': s.date.isoformat(),
+            'portfolio_value_usd': s.portfolio_value_usd,
+            'free_cash_eur': s.free_cash_eur,
+            'free_cash_usd': s.free_cash_usd,
+            'total_account_value_eur': s.total_account_value_eur,
+            'net_deposited_eur': s.net_deposited_eur,
+            'xirr_pct': s.xirr_pct,
+            'eurusd_rate': s.eurusd_rate,
+        } for s in DailySnapshot.query.order_by(DailySnapshot.date.asc()).all()],
     }
-    filename = f"portfoliomanager-backup-{datetime.utcnow().strftime('%Y%m%d')}.json"
+    filename = f"portfoliomanager-backup-{_utcnow().strftime('%Y%m%d')}.json"
     return Response(
         json.dumps(payload, indent=2, ensure_ascii=False),
         mimetype='application/json',
@@ -1750,14 +2129,14 @@ def export_backup():
 @login_required
 def import_backup():
     data = get_json_body()
-    if not data or not any(k in data for k in ('stocks', 'transactions', 'watchlist', 'alerts', 'cashflows', 'cash_balance', 'income_events')):
+    if not data or not any(k in data for k in ('stocks', 'transactions', 'watchlist', 'alerts', 'cashflows', 'cash_balance', 'income_events', 'daily_snapshots')):
         return jsonify({'error': 'Ficheiro de backup JSON inválido.'}), 400
 
     mode = str(data.get('mode', 'replace')).lower()
     if mode not in ('replace', 'merge'):
         mode = 'replace'
 
-    counts = {'stocks': 0, 'transactions': 0, 'watchlist': 0, 'alerts': 0, 'cashflows': 0, 'income_events': 0}
+    counts = {'stocks': 0, 'transactions': 0, 'watchlist': 0, 'alerts': 0, 'cashflows': 0, 'income_events': 0, 'daily_snapshots': 0}
 
     try:
         if mode == 'replace':
@@ -1769,6 +2148,8 @@ def import_backup():
                 CashFlow.query.delete()
             if 'income_events' in data:
                 IncomeEvent.query.delete()
+            if 'daily_snapshots' in data:
+                DailySnapshot.query.delete()
 
         for item in data.get('stocks', []) or []:
             if not isinstance(item, dict):
@@ -1788,7 +2169,7 @@ def import_backup():
             qty = parse_positive_float(item.get('quantity'))
             price = parse_positive_float(item.get('price'))
             if sym and action in ('compra', 'venda') and qty is not None and price is not None:
-                dt = datetime.utcnow()
+                dt = _utcnow()
                 if item.get('date'):
                     try:
                         dt = datetime.fromisoformat(str(item['date']).replace('Z', ''))
@@ -1806,7 +2187,7 @@ def import_backup():
                 continue
             sym = clean_symbol(item.get('symbol', ''))
             if sym and sym not in existing_wl:
-                dt = datetime.utcnow()
+                dt = _utcnow()
                 if item.get('added_at'):
                     try:
                         dt = datetime.fromisoformat(str(item['added_at']).replace('Z', ''))
@@ -1827,7 +2208,7 @@ def import_backup():
             tp = parse_positive_float(item.get('target_price'))
             direction = str(item.get('direction', '')).lower()
             if sym and tp is not None and direction in ('above', 'below'):
-                created = datetime.utcnow()
+                created = _utcnow()
                 triggered = None
                 if item.get('created_at'):
                     try:
@@ -1856,7 +2237,7 @@ def import_backup():
             amount = parse_positive_float(item.get('amount'))
             currency = str(item.get('currency', 'EUR')).strip().upper()
             if action in ('deposito', 'levantamento') and amount is not None and currency in ('EUR', 'USD'):
-                dt = datetime.utcnow()
+                dt = _utcnow()
                 if item.get('date'):
                     try:
                         dt = datetime.fromisoformat(str(item['date']).replace('Z', ''))
@@ -1885,7 +2266,7 @@ def import_backup():
             amt = parse_optional_float(item.get('amount'))
             ccy = str(item.get('currency', 'EUR')).strip().upper()[:5]
             if ev_type in ('dividendo', 'juro_caixa', 'lending', 'taxa_adr', 'mais_valia') and amt is not None:
-                dt = datetime.utcnow()
+                dt = _utcnow()
                 if item.get('date'):
                     try:
                         dt = datetime.fromisoformat(str(item['date']).replace('Z', ''))
@@ -1903,6 +2284,43 @@ def import_backup():
                 ))
                 counts['income_events'] += 1
 
+        for item in data.get('daily_snapshots', []) or []:
+            if not isinstance(item, dict) or not item.get('date'):
+                continue
+            try:
+                snap_d = datetime.fromisoformat(str(item['date'])[:10]).date()
+            except ValueError:
+                continue
+            tot_eur = parse_optional_float(item.get('total_account_value_eur'))
+            val_usd = parse_optional_float(item.get('portfolio_value_usd'))
+            if tot_eur is None or val_usd is None:
+                continue
+            existing_snap = db.session.get(DailySnapshot, snap_d)
+            if existing_snap:
+                if mode == 'merge':
+                    continue
+                existing_snap.portfolio_value_usd = round(val_usd, 2)
+                existing_snap.free_cash_eur = round(parse_optional_float(item.get('free_cash_eur')) or 0.0, 2)
+                existing_snap.free_cash_usd = round(parse_optional_float(item.get('free_cash_usd')) or 0.0, 2)
+                existing_snap.total_account_value_eur = round(tot_eur, 2)
+                existing_snap.net_deposited_eur = round(parse_optional_float(item.get('net_deposited_eur')) or 0.0, 2)
+                existing_snap.xirr_pct = parse_optional_float(item.get('xirr_pct'))
+                existing_snap.eurusd_rate = round(parse_optional_float(item.get('eurusd_rate')) or 1.08, 4)
+                existing_snap.updated_at = _utcnow()
+            else:
+                db.session.add(DailySnapshot(
+                    date=snap_d,
+                    portfolio_value_usd=round(val_usd, 2),
+                    free_cash_eur=round(parse_optional_float(item.get('free_cash_eur')) or 0.0, 2),
+                    free_cash_usd=round(parse_optional_float(item.get('free_cash_usd')) or 0.0, 2),
+                    total_account_value_eur=round(tot_eur, 2),
+                    net_deposited_eur=round(parse_optional_float(item.get('net_deposited_eur')) or 0.0, 2),
+                    xirr_pct=parse_optional_float(item.get('xirr_pct')),
+                    eurusd_rate=round(parse_optional_float(item.get('eurusd_rate')) or 1.08, 4),
+                    updated_at=_utcnow(),
+                ))
+            counts['daily_snapshots'] += 1
+
         db.session.commit()
         return jsonify({'message': 'Backup restaurado com sucesso!', 'imported': counts}), 200
     except Exception as e:
@@ -1910,7 +2328,28 @@ def import_backup():
         return jsonify({'error': f'Erro ao restaurar backup: {e}'}), 500
 
 
-# ── Importação Direta CSV Trading 212 ────────────────────────────────────────
+# ── Importação Direta CSV Trading 212 (replace ou incremental merge) ────────
+
+def _parse_iso_dt(raw):
+    if raw:
+        try:
+            return datetime.fromisoformat(str(raw).replace('Z', ''))
+        except ValueError:
+            pass
+    return _utcnow()
+
+
+def _tx_dedup_key(dt, symbol, action, qty, price):
+    return (dt.strftime('%Y-%m-%dT%H:%M:%S'), symbol, action, round(float(qty), 6), round(float(price), 4))
+
+
+def _cf_dedup_key(dt, action, amount, currency):
+    return (dt.strftime('%Y-%m-%dT%H:%M:%S'), action, round(float(amount), 2), (currency or 'EUR').upper())
+
+
+def _ie_dedup_key(dt, event_type, symbol, amount, currency):
+    return (dt.strftime('%Y-%m-%dT%H:%M:%S'), event_type, (symbol or '').upper(), round(float(amount), 4), (currency or 'EUR').upper())
+
 
 @app.route('/api/import_t212', methods=['POST'])
 @login_required
@@ -1920,6 +2359,10 @@ def import_t212():
         return jsonify({'error': 'Seleciona pelo menos um ficheiro CSV da Trading 212.'}), 400
     if len(files) > 15:
         return jsonify({'error': 'Máximo de 15 ficheiros CSV por importação.'}), 400
+
+    mode = (request.form.get('mode') or 'replace').strip().lower()
+    if mode not in ('replace', 'merge'):
+        mode = 'replace'
 
     texts = []
     total_bytes = 0
@@ -1940,11 +2383,162 @@ def import_t212():
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
 
-    if request.form.get('preview') == '1':
-        return jsonify({'preview': True, 'summary': parsed['summary']}), 200
+    is_preview = request.form.get('preview') == '1'
+
+    if mode == 'merge':
+        existing_tx_keys = {
+            _tx_dedup_key(t.date, t.symbol, t.action, t.quantity, t.price)
+            for t in Transaction.query.all()
+        }
+        existing_cf_keys = {
+            _cf_dedup_key(cf.date, cf.action, cf.amount, cf.currency)
+            for cf in CashFlow.query.all()
+        }
+        existing_ie_keys = {
+            _ie_dedup_key(ie.date, ie.event_type, ie.symbol, ie.amount, ie.currency)
+            for ie in IncomeEvent.query.all()
+        }
+
+        new_txs = []
+        dup_tx = 0
+        for t in parsed['transactions']:
+            dt = _parse_iso_dt(t.get('date'))
+            k = _tx_dedup_key(dt, t['symbol'], t['action'], t['quantity'], t['price'])
+            if k in existing_tx_keys:
+                dup_tx += 1
+            else:
+                existing_tx_keys.add(k)
+                new_txs.append((t, dt))
+
+        new_cfs = []
+        dup_cf = 0
+        for cf in parsed['cashflows']:
+            dt = _parse_iso_dt(cf.get('date'))
+            k = _cf_dedup_key(dt, cf['action'], cf['amount'], cf['currency'])
+            if k in existing_cf_keys:
+                dup_cf += 1
+            else:
+                existing_cf_keys.add(k)
+                new_cfs.append((cf, dt))
+
+        new_ies = []
+        dup_ie = 0
+        for ie in parsed['income_events']:
+            dt = _parse_iso_dt(ie.get('date'))
+            k = _ie_dedup_key(dt, ie['event_type'], ie['symbol'], ie['amount'], ie['currency'])
+            if k in existing_ie_keys:
+                dup_ie += 1
+            else:
+                existing_ie_keys.add(k)
+                new_ies.append((ie, dt))
+
+        merge_stats = {
+            'mode': 'merge',
+            'added_transactions': len(new_txs),
+            'added_cashflows': len(new_cfs),
+            'added_income_events': len(new_ies),
+            'skipped_duplicates': dup_tx + dup_cf + dup_ie,
+            'stocks_count': Stock.query.count(),
+            'transactions_count': len(new_txs),
+            'cashflows_count': len(new_cfs),
+            'income_events_count': len(new_ies),
+            'total_invested_usd': parsed['summary'].get('total_invested_usd', 0.0),
+            'net_deposited_eur': parsed['summary'].get('net_deposited_eur', 0.0),
+            'cash_balance': _get_cash_balance(),
+        }
+
+        if is_preview:
+            return jsonify({'preview': True, 'mode': 'merge', 'summary': merge_stats}), 200
+
+        try:
+            # Aplicar apenas transações novas às posições abertas (preço médio ponderado)
+            pos_map = {}
+            for s in Stock.query.all():
+                sym = s.symbol.upper()
+                if sym in pos_map:
+                    prev = pos_map[sym]
+                    tot_q = prev['qty'] + s.quantity
+                    prev['cost'] += s.quantity * s.purchase_price
+                    prev['qty'] = tot_q
+                    prev['extra_rows'].append(s)
+                else:
+                    pos_map[sym] = {
+                        'row': s,
+                        'extra_rows': [],
+                        'qty': float(s.quantity),
+                        'cost': float(s.quantity * s.purchase_price),
+                    }
+
+            updated_syms = set()
+            for t, dt in sorted(new_txs, key=lambda x: x[1]):
+                sym = t['symbol'].upper()
+                qty = float(t['quantity'])
+                px = float(t['price'])
+                db.session.add(Transaction(
+                    symbol=sym, action=t['action'], quantity=qty,
+                    price=px, total=t['total'], date=dt,
+                ))
+                entry = pos_map.get(sym)
+                if t['action'] == 'compra':
+                    if entry:
+                        entry['qty'] += qty
+                        entry['cost'] += qty * px
+                    else:
+                        new_row = Stock(symbol=sym, quantity=qty, purchase_price=px)
+                        db.session.add(new_row)
+                        pos_map[sym] = {'row': new_row, 'extra_rows': [], 'qty': qty, 'cost': qty * px}
+                    updated_syms.add(sym)
+                elif t['action'] == 'venda' and entry:
+                    avg = (entry['cost'] / entry['qty']) if entry['qty'] > 1e-9 else 0.0
+                    entry['qty'] -= qty
+                    if entry['qty'] <= 1e-5:
+                        entry['qty'] = 0.0
+                        entry['cost'] = 0.0
+                    else:
+                        entry['cost'] = max(0.0, entry['qty'] * avg)
+                    updated_syms.add(sym)
+
+            for sym in updated_syms:
+                entry = pos_map[sym]
+                for extra in entry['extra_rows']:
+                    db.session.delete(extra)
+                if entry['qty'] <= 1e-5:
+                    db.session.delete(entry['row'])
+                else:
+                    entry['row'].quantity = round(entry['qty'], 6)
+                    entry['row'].purchase_price = round(entry['cost'] / entry['qty'], 4)
+
+            for cf, dt in new_cfs:
+                db.session.add(CashFlow(
+                    action=cf['action'], amount=cf['amount'], currency=cf['currency'],
+                    note=cf['note'], date=dt,
+                ))
+
+            for ie, dt in new_ies:
+                db.session.add(IncomeEvent(
+                    event_type=ie['event_type'], symbol=ie['symbol'], amount=ie['amount'],
+                    currency=ie['currency'], withholding_tax=ie['withholding_tax'],
+                    note=ie['note'], date=dt,
+                ))
+
+            db.session.commit()
+            merge_stats['updated_positions'] = len(updated_syms)
+            merge_stats['stocks_count'] = Stock.query.count()
+            return jsonify({
+                'message': 'Importação incremental Trading 212 concluída!',
+                'mode': 'merge',
+                'imported': merge_stats,
+            }), 200
+        except Exception as e:
+            db.session.rollback()
+            app.logger.exception("Erro no merge CSV Trading 212")
+            return jsonify({'error': f'Erro ao fundir CSV Trading 212: {e}'}), 500
+
+    if is_preview:
+        return jsonify({'preview': True, 'mode': 'replace', 'summary': parsed['summary']}), 200
 
     try:
-        # Preserva Watchlist e Alertas!
+        # Preserva Watchlist, Alertas e DailySnapshot!
         Stock.query.delete()
         Transaction.query.delete()
         CashFlow.query.delete()
@@ -1958,7 +2552,7 @@ def import_t212():
             ))
 
         for t in parsed['transactions']:
-            dt = datetime.fromisoformat(t['date']) if t.get('date') else datetime.utcnow()
+            dt = _parse_iso_dt(t.get('date'))
             db.session.add(Transaction(
                 symbol=t['symbol'],
                 action=t['action'],
@@ -1969,7 +2563,7 @@ def import_t212():
             ))
 
         for cf in parsed['cashflows']:
-            dt = datetime.fromisoformat(cf['date']) if cf.get('date') else datetime.utcnow()
+            dt = _parse_iso_dt(cf.get('date'))
             db.session.add(CashFlow(
                 action=cf['action'],
                 amount=cf['amount'],
@@ -1979,7 +2573,7 @@ def import_t212():
             ))
 
         for ie in parsed['income_events']:
-            dt = datetime.fromisoformat(ie['date']) if ie.get('date') else datetime.utcnow()
+            dt = _parse_iso_dt(ie.get('date'))
             db.session.add(IncomeEvent(
                 event_type=ie['event_type'],
                 symbol=ie['symbol'],
@@ -1996,6 +2590,7 @@ def import_t212():
         db.session.commit()
         return jsonify({
             'message': 'Importação Trading 212 concluída com sucesso!',
+            'mode': 'replace',
             'imported': parsed['summary'],
         }), 200
     except Exception as e:
@@ -2078,6 +2673,13 @@ def export_cashflows():
 @login_required
 def export_irs():
     raw_year = (request.args.get('year') or '').strip()
+    fx_req = (request.args.get('fx') or 'historical').strip().lower()
+    eurusd = _get_eurusd_rate()
+    if fx_req == 'current':
+        fx_lookup = lambda _dt: eurusd
+    else:
+        fx_lookup, _ = _get_historical_eurusd_lookup(eurusd)
+
     events = IncomeEvent.query.order_by(IncomeEvent.date.asc()).all()
     if raw_year.isdigit() and len(raw_year) == 4:
         yr_filter = int(raw_year)
@@ -2085,17 +2687,25 @@ def export_irs():
         label = str(yr_filter)
     else:
         label = 'todos'
-    headers = ['Data', 'Ano', 'Tipo', 'Ticker', 'Valor', 'Moeda', 'Retencao_Fonte', 'Nota']
-    rows = [(
-        e.date.strftime('%Y-%m-%d %H:%M:%S') if e.date else '',
-        e.date.year if e.date else '',
-        e.event_type,
-        e.symbol or '',
-        round(float(e.amount or 0.0), 4),
-        e.currency or '',
-        round(float(e.withholding_tax or 0.0), 4),
-        e.note or '',
-    ) for e in events]
+    headers = ['Data', 'Ano', 'Tipo', 'Ticker', 'Valor', 'Moeda', 'Retencao_Fonte', 'EURUSD_Historico', 'Valor_EUR_Est', 'Nota']
+    rows = []
+    for e in events:
+        amt = float(e.amount or 0.0)
+        ccy = (e.currency or 'EUR').upper()
+        rate = fx_lookup(e.date) if e.date else eurusd
+        eur_est = amt if ccy == 'EUR' else (amt / rate)
+        rows.append((
+            e.date.strftime('%Y-%m-%d %H:%M:%S') if e.date else '',
+            e.date.year if e.date else '',
+            e.event_type,
+            e.symbol or '',
+            round(amt, 4),
+            ccy,
+            round(float(e.withholding_tax or 0.0), 4),
+            round(rate, 4) if ccy != 'EUR' else '',
+            round(eur_est, 4),
+            e.note or '',
+        ))
     return make_csv(headers, rows, f'irs-rendimentos-{label}.csv')
 
 

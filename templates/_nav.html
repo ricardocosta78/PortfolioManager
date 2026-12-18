@@ -28,6 +28,15 @@
   </div>
 </nav>
 
+{% if pm_ephemeral_db %}
+<div class="pm-db-warning" id="pmDbWarning" role="alert">
+  <div>
+    <strong>Aviso de persistência:</strong> este servidor está a usar SQLite efémero — os dados são repostos em cada redeploy. Configura um PostgreSQL (ex.: Neon/Supabase) em <code>DATABASE_URL</code> no Render e guarda um <a href="/api/backup">Backup JSON</a>.
+  </div>
+  <button type="button" class="pm-db-warn-close" onclick="this.parentElement.style.display='none'" aria-label="Fechar aviso">×</button>
+</div>
+{% endif %}
+
 {% with messages = get_flashed_messages(with_categories=true) %}
   {% if messages %}
     <div class="pm-flash-wrap">
@@ -92,8 +101,15 @@
 <div id="pmModalT212" class="pm-modal-overlay" style="display:none">
   <div class="pm-modal-box">
     <h2>Importar CSV Trading 212</h2>
-    <p class="pm-modal-desc">Seleciona 1 ou vários ficheiros CSV anuais exportados da Trading 212. Posições, transações, depósitos, caixa livre e rendimentos (IRS) são atualizados automaticamente; Watchlist e Alertas são mantidos.</p>
+    <p class="pm-modal-desc">Seleciona 1 ou vários ficheiros CSV anuais exportados da Trading 212. Podes substituir tudo (mantendo Watchlist, Alertas e Snapshots) ou fundir de forma incremental sem duplicados.</p>
     <div id="pmT212Feedback" class="pm-pw-feedback" style="display:none"></div>
+    <div class="pm-fg">
+      <label for="pmT212Mode">Modo de importação</label>
+      <select id="pmT212Mode">
+        <option value="replace">Substituir dados (todos os CSV anuais)</option>
+        <option value="merge">Incremental / Fundir (só novos, sem duplicados)</option>
+      </select>
+    </div>
     <div class="pm-fg">
       <label for="pmT212Files">Ficheiro(s) CSV Trading 212</label>
       <input id="pmT212Files" type="file" accept=".csv,text/csv" multiple />

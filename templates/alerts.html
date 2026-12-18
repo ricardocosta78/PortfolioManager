@@ -142,6 +142,14 @@
         <h2>Alertas Disparados</h2>
         <div class="table-scroll" id="triggeredContainer"><div class="empty">A carregar...</div></div>
       </div>
+
+      <div class="panel">
+        <h2>Notificações Automáticas (Opcional)</h2>
+        <div id="channelsStatus" style="font-size:13px;color:#5d6d7e">A verificar canais configurados...</div>
+        <p style="font-size:12px;color:#7f8c8d;margin:10px 0 0">
+          Para receber alertas mesmo com a app fechada, define no Render as variáveis de ambiente (ex.: <code>TELEGRAM_BOT_TOKEN</code> + <code>TELEGRAM_CHAT_ID</code>, <code>ALERT_WEBHOOK_URL</code> ou <code>SMTP_*</code>) e chama <code>/api/alerts/check_cron</code> com <code>ALERT_CRON_TOKEN</code>.
+        </p>
+      </div>
     </div>
 
     <script>
@@ -244,9 +252,25 @@
           .catch(() => {});
       }
 
+      function loadChannels() {
+        apiFetch('/api/alerts/channels')
+          .then(r => r.json())
+          .then(c => {
+            const chip = (label, on) =>
+              `<span class="badge ${on ? 'above' : 'active'}" style="margin-right:8px;${on ? '' : 'opacity:.6'}">${on ? '✓' : '○'} ${label}</span>`;
+            document.getElementById('channelsStatus').innerHTML =
+              chip('Telegram', !!c.telegram) +
+              chip('Webhook', !!c.webhook) +
+              chip('Email (SMTP)', !!c.email) +
+              chip('Cron automático', !!c.cron_enabled);
+          })
+          .catch(() => {});
+      }
+
       document.addEventListener('DOMContentLoaded', () => {
         loadAlerts();
         checkAlerts();
+        loadChannels();
         if (typeof pmAttachTickerAutocomplete === 'function') {
           pmAttachTickerAutocomplete('alertSymbol', () => document.getElementById('alertPrice').focus());
         }

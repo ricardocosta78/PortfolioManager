@@ -276,12 +276,19 @@ async function pmRunT212Import(previewOnly) {
     return;
   }
 
-  if (!previewOnly && !confirm('Substituir posições, transações, depósitos e rendimentos pelos ficheiros CSV da Trading 212? (Watchlist e Alertas são mantidos.)')) {
-    return;
+  const modeEl = document.getElementById('pmT212Mode');
+  const mode = modeEl ? modeEl.value : 'replace';
+
+  if (!previewOnly) {
+    const confirmMsg = mode === 'merge'
+      ? 'Fundir apenas os novos movimentos destes CSV(s) sem duplicar registos existentes?'
+      : 'Substituir posições, transações, depósitos e rendimentos pelos ficheiros CSV da Trading 212? (Watchlist, Alertas e Snapshots são mantidos.)';
+    if (!confirm(confirmMsg)) return;
   }
 
   const fd = new FormData();
   for (const file of fileInput.files) fd.append('files', file);
+  fd.append('mode', mode);
   if (previewOnly) fd.append('preview', '1');
 
   if (btnPrev) btnPrev.disabled = true;
@@ -302,7 +309,11 @@ async function pmRunT212Import(previewOnly) {
     const cb = s.cash_balance || { eur: 0, usd: 0 };
     fb.className = 'pm-pw-feedback success';
     const prefix = previewOnly ? 'Pré-visualização' : 'Importado';
-    fb.textContent = `${prefix}: ${s.stocks_count || 0} ações ($${Number(s.total_invested_usd || 0).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}), ${s.transactions_count || 0} transações, ${s.cashflows_count || 0} depósitos/levantamentos (€${Number(s.net_deposited_eur || 0).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}), ${s.income_events_count || 0} rendimentos/mais-valias · Caixa: €${Number(cb.eur || 0).toFixed(2)} + $${Number(cb.usd || 0).toFixed(2)}.`;
+    if ((data.mode || mode) === 'merge') {
+      fb.textContent = `${prefix} (incremental): +${s.added_transactions || 0} transações, +${s.added_cashflows || 0} depósitos/levantamentos, +${s.added_income_events || 0} rendimentos (${s.skipped_duplicates || 0} duplicados ignorados).`;
+    } else {
+      fb.textContent = `${prefix}: ${s.stocks_count || 0} ações ($${Number(s.total_invested_usd || 0).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}), ${s.transactions_count || 0} transações, ${s.cashflows_count || 0} depósitos/levantamentos (€${Number(s.net_deposited_eur || 0).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}), ${s.income_events_count || 0} rendimentos/mais-valias · Caixa: €${Number(cb.eur || 0).toFixed(2)} + $${Number(cb.usd || 0).toFixed(2)}.`;
+    }
     if (!previewOnly) {
       setTimeout(() => window.location.reload(), 1300);
     }

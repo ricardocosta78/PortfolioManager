@@ -209,6 +209,30 @@ h1 {
 .nav-toggle.open span:nth-child(2) { opacity: 0; }
 .nav-toggle.open span:nth-child(3) { transform: translateY(-7px) rotate(-45deg); }
 
+/* ── Aviso de BD efémera em produção (SQLite no Render) ───────────────────── */
+.pm-db-warning {
+    width: 92%;
+    max-width: 1320px;
+    margin: 12px auto 0;
+    padding: 10px 14px;
+    background: #fef5e7;
+    border: 1px solid #f39c12;
+    border-left: 4px solid #e67e22;
+    border-radius: 8px;
+    color: #7d4e00;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.pm-db-warning a { color: #b95e00; font-weight: 700; }
+.pm-db-warning code { background: rgba(230,126,34,0.12); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.pm-db-warn-close {
+    background: none; border: none; color: #7d4e00; font-size: 18px;
+    cursor: pointer; padding: 0 4px; line-height: 1; width: auto; flex-shrink: 0;
+}
+
 /* ── Flash messages ───────────────────────────────────────────────────────── */
 .pm-flash-wrap {
     width: 92%;
